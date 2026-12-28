@@ -210,3 +210,14 @@ footer {
 .tile.picked {
   background: var(--selected);
 }
+/* 弹窗卡片细节（round 3） */
+.modal {
+  border-radius: 18px;
+}
+.modal > section {
+  padding: 1.3em 1.5em 1.5em;
+  gap: 1em;
+}
+.modal header h2 {
+  font-size: 1.2em;
+}

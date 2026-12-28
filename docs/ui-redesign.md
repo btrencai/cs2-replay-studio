@@ -71,3 +71,7 @@
 
 注：为过 AA，主蓝从截图取样的 #1777FF 调深为 #0F6CE8（白字对比 4.1→4.85），
 弱文字由 #878A90 调深为 #6E727A；--hot 仍保留 #1777FF 用于焦点环。
+## 八、round 3 · 弹窗卡片化
+
+- `clean.css`：`.modal` 圆角 18px、`section` padding 1.3em 1.5em 1.5em、`h2` 1.2em。
+- 截图 `ui-redesign-dialog.png`：配置库弹窗（CDP 点击后 capture）。
