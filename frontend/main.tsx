@@ -39,6 +39,7 @@ import { Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import "./style.css";
 import "./panels.css";
+import "./clean.css";
 
 type Boot = { state: unknown; file: string | null; icons: number };
 type Progress = { label: string; progress: number };
