@@ -1,7 +1,7 @@
 # Rust 后端迁移工作记录
 
 - 方案原文：[../rust-migration.md](../rust-migration.md)
-- 当前阶段：**3 · 恢复实体状态**（阶段 2 只读容器已交付）
+- 当前阶段：**3 · 恢复实体状态**（只读实体解码已通，6 个本地样本全过）
 - 分支：`rust-migration`，基于 `1305dab38b6bef7247ebd3dd4ea36f61e8356468`
 
 | 阶段 | 状态 |
@@ -9,7 +9,7 @@
 | 0 冻结基线 | 已交付，样本清单等外部样本（[baseline.md](baseline.md)） |
 | 1 建立 Rust 库 | 已交付（[stage-1.md](stage-1.md)） |
 | 2 读写 DEM 容器 | 已交付只读扫描 + round-trip（[stage-2.md](stage-2.md)） |
-| 3 恢复实体状态 | 进行中：schema 类型解析 + 量化浮点（[stage-3.md](stage-3.md)） |
+| 3 恢复实体状态 | 进行中：schema + entity 只读解码已通，length table 核对通过（[stage-3.md](stage-3.md)） |
 | 4 复现装备归属 | 未开始 |
 | 5 生成回放 | 未开始 |
 | 6 验证回放 | 未开始 |
