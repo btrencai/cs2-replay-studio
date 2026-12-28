@@ -1,0 +1,134 @@
+use super::*;
+use std::{
+    io::Write,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+fn sample() -> plan::Plan {
+    serde_json::from_value(json!({"version":3,"teams":{
+      "2":{"knife":507,"picks":{
+        "7":{"id":7,"kit":707,"wear":0.008,"seed":417,"keep":false,"stickers":[{"slot":4,"id":4963,"wear":0.1,"rotation":-36}]},
+        "5030":{"id":5030,"kit":10037,"wear":0.061,"seed":222,"keep":false,"stickers":null},
+        "507":{"id":507,"kit":416,"wear":0.008,"seed":352,"keep":false,"stickers":null}
+      }},
+      "3":{"knife":515,"picks":{
+        "7":{"id":7,"kit":302,"wear":0.02,"seed":111,"keep":false,"stickers":[]},
+        "515":{"id":515,"kit":619,"wear":0.008,"seed":78,"keep":false,"stickers":null}
+      }}
+    }})).unwrap()
+}
+
+#[test]
+fn plan_uses_actual_side_and_original_inventory() {
+    let player: codec::Player =
+        serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[7,59,5030],"3":[42]}}))
+            .unwrap();
+    let edits = sample().prepare(&player).unwrap();
+    assert_eq!(edits.len(), 4);
+    let gun = edits.iter().find(|v| v["Item"] == 7).unwrap();
+    assert_eq!(gun["Team"], 2);
+    assert_eq!(gun["Stickers"][0]["slot"], 4);
+    let knife = edits
+        .iter()
+        .find(|v| v["Team"] == 2 && v["Item"] == 42)
+        .unwrap();
+    assert_eq!(knife["Model"], 507);
+    assert_eq!(knife["Resource"], 1494623824775979189u64);
+    assert!(edits.iter().any(|v| v["Team"] == 3 && v["Model"] == 515));
+    assert!(edits
+        .iter()
+        .any(|v| v["Model"] == 5030 && v["Item"] == 5030));
+}
+
+#[test]
+fn reject_malformed_loadouts() {
+    let player: codec::Player =
+        serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[7]}})).unwrap();
+    let mut plan = serde_json::to_value(sample()).unwrap();
+    let rejected = |x: &Value| {
+        serde_json::from_value::<plan::Plan>(x.clone())
+            .unwrap()
+            .prepare(&player)
+            .is_err()
+    };
+    plan["teams"]["2"]["picks"]["7"]["wear"] = json!(0.99);
+    assert!(rejected(&plan));
+    plan["teams"]["2"]["picks"]["7"]["wear"] = json!(0.1);
+    plan["teams"]["2"]["picks"]["7"]["stickers"][0]["id"] = json!(900000);
+    assert!(rejected(&plan));
+    plan["teams"]["2"]["picks"]["7"]["keep"] = json!(true);
+    assert!(rejected(&plan));
+}
+
+#[test]
+fn raw_bzip_and_zip_use_the_same_data() {
+    use bzip2::{write::BzEncoder, Compression};
+    use zip::{write::SimpleFileOptions, ZipWriter};
+    let dir = std::env::temp_dir().join(format!(
+        "replay-studio-test-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let bytes = b"PBDEMS2\0placeholder";
+    let raw = dir.join("fixture.dem");
+    let bz = dir.join("fixture.dem.bz2");
+    let zip = dir.join("fixture.zip");
+    fs::write(&raw, bytes).unwrap();
+    let mut enc = BzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(bytes).unwrap();
+    let compressed = enc.finish().unwrap();
+    fs::write(&bz, &compressed).unwrap();
+    let archive = |two: bool| {
+        let mut writer = ZipWriter::new(fs::File::create(&zip).unwrap());
+        writer
+            .start_file("folder/one.dem.bz2", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(&compressed).unwrap();
+        if two {
+            writer
+                .start_file("two.dem", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+    };
+    archive(false);
+    for path in [&raw, &bz, &zip] {
+        assert_eq!(files::input(path).unwrap(), bytes)
+    }
+    archive(true);
+    assert!(files::input(&zip).is_err());
+    fs::write(&raw, b"not a Source 2 replay").unwrap();
+    assert!(files::input(&raw).is_err());
+    for path in [&raw, &bz, &zip] {
+        fs::remove_file(path).unwrap()
+    }
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+#[ignore = "set REPLAY_STUDIO_DEMO to a local CS2 demo file"]
+fn real_replay_round_trip() {
+    let source = std::env::var("REPLAY_STUDIO_DEMO").unwrap();
+    let data = files::input(Path::new(&source)).unwrap();
+    let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/source2.exe");
+    let mut session = Session::open(&helper, data, "round-trip.dem".into(), |_| {}).unwrap();
+    let actor = session
+        .info
+        .players
+        .iter()
+        .find(|p| sample().prepare(p).is_ok())
+        .unwrap()
+        .clone();
+    let plan = sample().prepare(&actor).unwrap();
+    let out = session.render(&actor.id, plan, |_| {}).unwrap();
+    let another = Session::open(&helper, out, "modified.dem".into(), |_| {}).unwrap();
+    assert_eq!(session.info.players.len(), another.info.players.len());
+    assert_eq!(session.info.patch, another.info.patch);
+    assert_eq!(session.info.map, another.info.map);
+}

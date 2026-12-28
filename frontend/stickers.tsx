@@ -1,0 +1,253 @@
+import { useState, useEffect, useDeferredValue, useMemo } from "react";
+import { Pencil, Plus, X, Check, Undo2 } from "lucide-react";
+import { type Sticker, matches } from "./model";
+import { SearchBox, Picture, Modal, Numeric } from "./common";
+type Row = [number, string, string, string];
+let data: Promise<Row[]> | undefined;
+function stickerList() {
+  data ??= import("../assets/stickers.json?raw").then(
+    (m) => JSON.parse(m.default) as Row[],
+  );
+  return data;
+}
+function useRows(enabled: boolean) {
+  const [rows, setRows] = useState<Row[]>([]);
+  useEffect(() => {
+    if (enabled) stickerList().then(setRows);
+  }, [enabled]);
+  return rows;
+}
+function concise(s: string) {
+  return s
+    .replace("Natus Vincere", "NAVI")
+    .replace(/年(.*)锦标赛/, " $1")
+    .replace(/\s*（/g, "（")
+    .replace(/\s*\|\s*/g, " · ");
+}
+function StickerPicker({
+  current,
+  slot,
+  onSave,
+  close,
+}: {
+  current?: Sticker;
+  slot: number;
+  onSave: (s: Sticker) => void;
+  close: () => void;
+}) {
+  const rows = useRows(true);
+  const [query, setQuery] = useState("");
+  const [visible, setVisible] = useState(60);
+  const [choice, select] = useState<Sticker>(
+    current ?? { slot, id: 0, rotation: 0, wear: 0 },
+  );
+  const q = useDeferredValue(query);
+  const options = useMemo(
+    () => (q.trim() ? rows.filter((x) => matches(x.join(" "), q)) : rows),
+    [rows, q],
+  );
+  const selected = rows.find((x) => choice.id === x[0]);
+  return (
+    <Modal title={"印花槽位 " + (slot + 1)} close={close} styleName="picker">
+      <SearchBox
+        hint="搜索印花、战队、年份或编号"
+        auto
+        value={query}
+        change={(value) => {
+          setQuery(value);
+          setVisible(60);
+        }}
+      />
+      <div key={q} className="sticker-gallery scroll">
+        {options.slice(0, visible).map(([id, cn, en]) => (
+          <button
+            key={id}
+            className={choice.id === id ? "picked" : ""}
+            title={cn + " · #" + id + "  " + en}
+            onClick={() => select({ ...choice, id })}
+          >
+            <Picture asset={"s" + id} lazy />
+            <span>{concise(cn)}</span>
+          </button>
+        ))}
+        {options.length > visible && (
+          <button className="btn more" onClick={() => setVisible(visible + 60)}>
+            加载更多 · 共 {options.length.toLocaleString()} 枚
+          </button>
+        )}
+        {!options.length && (
+          <p className="empty">
+            {rows.length ? "没有匹配的印花" : "正在读取印花目录…"}
+          </p>
+        )}
+      </div>
+      <div className="sticker-edit">
+        <div className="summary">
+          {selected ? (
+            <>
+              <Picture asset={"s" + selected[0]} />
+              <strong>
+                {selected[1]} · #{choice.id}
+              </strong>
+            </>
+          ) : (
+            "选择一枚印花后应用，本枪原印花将被自定义方案替换。"
+          )}
+        </div>
+        <div className="line">
+          <label>印花磨损</label>
+          <input
+            type="range"
+            aria-label="印花磨损滑杆"
+            min="0"
+            max="1"
+            step="0.001"
+            value={choice.wear}
+            onChange={(e) =>
+              select({ ...choice, wear: Number(e.target.value) })
+            }
+          />
+          <Numeric
+            label="印花磨损"
+            step={0.001}
+            value={choice.wear}
+            min={0}
+            max={1}
+            change={(wear) => select({ ...choice, wear })}
+          />
+        </div>
+        <div className="line">
+          <label>旋转角度</label>
+          <input
+            type="range"
+            aria-label="旋转角度滑杆"
+            min="-180"
+            max="180"
+            value={choice.rotation}
+            onChange={(e) =>
+              select({ ...choice, rotation: Number(e.target.value) })
+            }
+          />
+          <Numeric
+            label="旋转角度"
+            step={0.1}
+            value={choice.rotation}
+            min={-180}
+            max={180}
+            change={(rotation) => select({ ...choice, rotation })}
+          />
+        </div>
+        <button
+          className="btn primary"
+          disabled={!selected}
+          onClick={() => onSave(choice)}
+        >
+          <Check />
+          应用印花
+        </button>
+      </div>
+    </Modal>
+  );
+}
+export function Stickers({
+  items,
+  update,
+}: {
+  items: Sticker[] | null;
+  update: (items: Sticker[] | null) => void;
+}) {
+  const [slot, edit] = useState<number | null>(null);
+  const rows = useRows(!!items?.length);
+  const list = items ?? [];
+  const remove = (s: number) => list.filter((x) => x.slot !== s);
+  return (
+    <>
+      <div className="section-title">
+        <h2>印花</h2>
+        <span className="count">{list.length} / 5</span>
+        {items === null ? (
+          <span className="push subtle">保留原印花</span>
+        ) : (
+          <button
+            className="text push"
+            title="恢复回放中原有的印花"
+            onClick={() => update(null)}
+          >
+            <Undo2 />
+            恢复原样
+          </button>
+        )}
+        <button
+          className="text"
+          disabled={items?.length === 0}
+          title="移除这把武器上的全部印花"
+          onClick={() => update([])}
+        >
+          清空
+        </button>
+      </div>
+      <div className="slots">
+        {[0, 1, 2, 3, 4].map((i) => {
+          const x = list.find((s) => s.slot === i),
+            name = x && rows.find((r) => r[0] === x.id)?.[1];
+          return (
+            <div className="slot" key={i}>
+              <button
+                className="slot-main"
+                aria-label={(x ? "编辑" : "添加") + "印花 " + (i + 1)}
+                title={name ?? "选择印花"}
+                onClick={() => edit(i)}
+              >
+                {x ? (
+                  <>
+                    <span className="sticker">
+                      <Picture asset={"s" + x.id} />
+                    </span>
+                    <span className="slot-name">
+                      <strong>{name ? concise(name) : "#" + x.id}</strong>
+                      <small>
+                        磨损 {x.wear.toFixed(3)}
+                        {x.rotation !== 0 ? " · " + x.rotation + "°" : ""}
+                      </small>
+                    </span>
+                    <Pencil />
+                  </>
+                ) : (
+                  <>
+                    <span className="add">
+                      <Plus />
+                    </span>
+                    添加印花
+                  </>
+                )}
+              </button>
+              {x && (
+                <button
+                  aria-label={"移除印花 " + (i + 1)}
+                  className="icon"
+                  onClick={() => update(remove(i))}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+          );
+        })}
+        {items?.length === 0 && (
+          <p className="hint">导出时将移除本枪全部印花。</p>
+        )}
+      </div>
+      {slot !== null && (
+        <StickerPicker
+          current={list.find((x) => x.slot === slot)}
+          slot={slot}
+          close={() => edit(null)}
+          onSave={(x) => {
+            update([...remove(x.slot), x]);
+            edit(null);
+          }}
+        />
+      )}
+    </>
+  );
+}

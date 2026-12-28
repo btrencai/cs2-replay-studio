@@ -1,0 +1,216 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod codec;
+mod files;
+mod inventory;
+mod plan;
+#[cfg(test)]
+mod tests;
+
+use codec::Session;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+type Result<T> = std::result::Result<T, String>;
+type Backend = Arc<Mutex<Option<Session>>>;
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+#[tauri::command]
+fn bootstrap(inventory: State<'_, Arc<inventory::Inventory>>) -> Result<Value> {
+    let settings = files::settings()?;
+    let state = if settings.is_file() {
+        let raw = fs::read(&settings).map_err(text)?;
+        if raw.len() > 16 << 20 {
+            return Err("配置库异常，请检查 profiles/studio.json".into());
+        }
+        serde_json::from_slice(&raw)
+            .map_err(|_| "无法读取 profiles/studio.json。请先备份损坏文件，再移出该目录。")?
+    } else {
+        Value::Null
+    };
+    let start = std::env::args().skip(1).find(|p| {
+        matches!(
+            p.to_lowercase().rsplit('.').next(),
+            Some("dem" | "zip" | "bz2")
+        )
+    });
+    Ok(json!({"state":state,"file":start,"icons":inventory.count()}))
+}
+#[tauri::command]
+async fn save_settings(state: Value) -> Result<()> {
+    if state.get("version") != Some(&json!(3)) || !state["draft"].is_object() {
+        return Err("配置格式错误。".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        files::save(&serde_json::to_vec(&state).map_err(text)?)
+    })
+    .await
+    .map_err(text)?
+}
+#[tauri::command]
+fn share_plan(name: String, plan: plan::Plan) -> Result<String> {
+    files::publish(
+        &name,
+        &serde_json::to_vec_pretty(&plan).map_err(text)?,
+        None,
+    )
+}
+#[tauri::command]
+fn open_folder(configs: bool) -> Result<()> {
+    let p = files::folder(if configs { "profiles" } else { "replays" })?;
+    Command::new("explorer.exe").arg(p).spawn().map_err(text)?;
+    Ok(())
+}
+#[tauri::command]
+async fn load_plan() -> Result<Option<Value>> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("JSON 配置", &["json"])
+            .pick_file()
+        else {
+            return Ok(None);
+        };
+        if fs::metadata(&path).map_err(text)?.len() > 2 << 20 {
+            return Err("单个方案不能超过 2 MiB。".into());
+        }
+        Ok(Some(
+            serde_json::from_slice(&fs::read(path).map_err(text)?)
+                .map_err(|_| "请导入本工具生成的 JSON 方案。")?,
+        ))
+    })
+    .await
+    .map_err(text)?
+}
+#[tauri::command]
+async fn import_match(
+    app: AppHandle,
+    match_state: State<'_, Backend>,
+    path: Option<String>,
+) -> Result<Option<Value>> {
+    let backend = match_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = match path {
+            Some(p) => PathBuf::from(p),
+            None => match rfd::FileDialog::new()
+                .add_filter("CS2 回放", &["dem", "zip", "bz2"])
+                .pick_file()
+            {
+                Some(p) => p,
+                None => return Ok(None),
+            },
+        };
+        let filename = p
+            .file_name()
+            .ok_or("请选择回放文件。")?
+            .to_string_lossy()
+            .into_owned();
+        let mut guard = backend.try_lock().map_err(|_| "回放处理中，请稍候。")?;
+        let _ = app.emit("stage", json!({"label":"读取回放文件","progress":2}));
+        let input = files::input(&p)?;
+        let helper = codec::unpack(&app.path().app_cache_dir().map_err(text)?.join("codec"))?;
+        let session = Session::open(&helper, input, filename, |n| {
+            let _ = app.emit(
+                "stage",
+                json!({"label":"识别阵营、玩家与装备","progress":5+n*93/101}),
+            );
+        })?;
+        let response = json!({"file":session.file,"info":session.info});
+        *guard = Some(session);
+        Ok(Some(response))
+    })
+    .await
+    .map_err(text)?
+}
+#[tauri::command]
+async fn export_match(
+    app: AppHandle,
+    match_state: State<'_, Backend>,
+    key: String,
+    player: String,
+    plan: plan::Plan,
+) -> Result<Value> {
+    let backend = match_state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut guard = backend.try_lock().map_err(|_| "当前正在处理另一项任务。")?;
+        let session = guard.as_mut().ok_or("请先导入回放。")?;
+        if key != session.info.key {
+            return Err("回放已变更，请重新选择玩家。".into());
+        }
+        let p = session
+            .info
+            .players
+            .iter()
+            .find(|p| p.id == player)
+            .ok_or("找不到所选玩家。")?;
+        let name = p.name.clone();
+        let changes = plan.prepare(p)?;
+        let count = changes.len();
+        let demo = session.render(&player, changes, |n| {
+            let (label, progress) = match n {
+                1 => ("按原主与阵营写入装备", 23),
+                2 => ("回读实体、长度表和跳转快照", 68),
+                _ => ("保存回放与配置", 96),
+            };
+            let _ = app.emit("stage", json!({"label":label,"progress":progress}));
+        })?;
+        let filename = files::publish(
+            &name,
+            &serde_json::to_vec_pretty(&plan).map_err(text)?,
+            Some(&demo),
+        )?;
+        Ok(json!({"file":filename,"count":count}))
+    })
+    .await
+    .map_err(text)?
+}
+fn main() {
+    let images = Arc::new(inventory::Inventory::discover());
+    let protocol = Arc::clone(&images);
+    tauri::Builder::default()
+        .manage(Arc::new(Mutex::new(None::<Session>)))
+        .manage(images)
+        .register_asynchronous_uri_scheme_protocol("gear", move |_ctx, req, reply| {
+            let textures = Arc::clone(&protocol);
+            let key = req.uri().path().trim_start_matches('/').to_string();
+            tauri::async_runtime::spawn_blocking(move || {
+                let png = textures.icon(&key);
+                let response = tauri::http::Response::builder()
+                    .header("Content-Type", "image/png")
+                    .header("Cache-Control", "private, max-age=86400")
+                    .header("Access-Control-Allow-Origin", "*")
+                    .status(if png.is_some() { 200 } else { 204 })
+                    .body(png.unwrap_or_default())
+                    .unwrap();
+                reply.respond(response)
+            });
+        })
+        .setup(|app| {
+            let win = app.get_webview_window("main").unwrap();
+            if let Ok(Some(m)) = win.current_monitor() {
+                let size = m.work_area().size.to_logical::<f64>(m.scale_factor());
+                let _ = win.set_size(tauri::LogicalSize::new(
+                    (size.width - 48.).clamp(960., 1560.),
+                    (size.height - 68.).clamp(640., 1040.),
+                ));
+                let _ = win.center();
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            bootstrap,
+            save_settings,
+            share_plan,
+            load_plan,
+            open_folder,
+            import_match,
+            export_match
+        ])
+        .run(tauri::generate_context!())
+        .expect("无法启动回放换肤");
+}

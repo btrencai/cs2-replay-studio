@@ -1,0 +1,70 @@
+import { expect, test } from "bun:test";
+import {
+  catalog,
+  groups,
+  knives,
+  owned,
+  readPlan,
+  preset,
+  put,
+  equipped,
+  selectKit,
+  skin,
+  restore,
+  initial,
+  wearClass,
+} from "./model";
+test("every weapon and knife in the catalog is reachable", () => {
+  const all = [
+    ...groups.flatMap((x) => x[1]).filter((x) => x !== 42),
+    ...knives.map((x) => x.id),
+  ];
+  expect(all.sort()).toEqual(catalog.map((x) => x.id).sort());
+  expect(knives).toHaveLength(20);
+  for (const g of catalog) {
+    expect(new Set(g.skins.map((v) => v.id)).size).toEqual(g.skins.length);
+    expect(
+      g.skins.every((v) => v.max >= v.min && v.min >= 0 && v.max <= 1),
+    ).toBe(true);
+  }
+});
+test("presets round trip with exact side-specific parameters", () => {
+  for (const style of ["kit", "ice", "red", "major", "keep"]) {
+    const p = preset(style);
+    expect(readPlan(JSON.parse(JSON.stringify(p)))).toEqual(p);
+  }
+  const settings = initial();
+  expect(restore(JSON.parse(JSON.stringify(settings))).draft).toEqual(
+    settings.draft,
+  );
+});
+test("legacy JSON applies to both teams, unspecified items remain untouched", () => {
+  const p = readPlan([{ id: 7, kit: 302, wear: 0.2, seed: 123, keep: false }]);
+  expect(p.teams[2].picks[7]).toEqual(p.teams[3].picks[7]);
+  expect(p.teams[3].picks[7].stickers).toBe(null);
+  expect(p.teams[2].picks[9].keep).toBe(true);
+});
+test("team edits are immutable and knives use a single active slot", () => {
+  const x = preset("major");
+  const y = put(x, 2, { ...x.teams[2].picks[507], seed: 377 });
+  expect(equipped(y.teams[2], 42).id).toBe(507);
+  expect(equipped(y.teams[3], 42).id).toBe(515);
+  expect(equipped(x.teams[2], 42).id).toBe(515);
+  expect(owned({ own: { 2: [42], 3: [59] } }, 2, 42)).toEqual(true);
+  expect(owned({ own: { 2: [7], 3: [59] } }, 3, 7)).toEqual(false);
+  expect(owned({ own: { 3: [515] } }, 3, 42)).toEqual(true);
+});
+test("wear obeys finish limits and quality boundaries", () => {
+  const gun = preset().teams[2].picks[7];
+  expect(selectKit({ ...gun, wear: 1 }, skin(gun)).wear).toEqual(0.8);
+  expect([0, 0.069, 0.07, 0.15, 0.38, 0.45, 1].map(wearClass)).toEqual([
+    0, 0, 1, 2, 3, 4, 4,
+  ]);
+});
+test("invalid plans cannot replace the draft", () => {
+  const bad = preset("major");
+  bad.teams[2].picks[7].stickers[1].slot = 0;
+  expect(() => readPlan(bad)).toThrow();
+  expect(() => readPlan({})).toThrow();
+  expect(() => readPlan([])).toThrow();
+});
