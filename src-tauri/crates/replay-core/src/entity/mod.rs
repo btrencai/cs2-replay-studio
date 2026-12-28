@@ -4,4 +4,5 @@
 pub mod field_path;
 pub mod field_state;
 pub mod huffman;
+pub mod lookup;
 pub mod state;

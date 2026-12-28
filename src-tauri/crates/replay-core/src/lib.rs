@@ -17,6 +17,7 @@ pub mod wire;
 
 pub mod demo;
 pub mod entity;
+pub mod loadout;
 pub mod schema;
 
 pub use error::{ReplayError, Stage};

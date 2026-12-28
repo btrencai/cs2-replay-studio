@@ -108,17 +108,18 @@ fn get_decoder_in_serializer(
 }
 
 /// Decode one entity's field block: read field paths, then values (Go `readFields`).
-/// Returns the spans appended count (the caller records the span).
+/// Returns the span and the field paths read (used by the inspect hook).
 pub fn read_fields(
     schema: &Schema,
     store: &mut EntityStore,
     e_idx: i32,
     r: &mut Reader,
-) -> Result<FieldSpan, String> {
+) -> Result<(FieldSpan, Vec<Vec<i32>>), String> {
     let start_bit = r.bit_pos();
 
     let mut paths = std::mem::take(&mut store.path_cache);
     let n = read_field_paths(r, &mut paths).map_err(|e| e.to_string())?;
+    let captured: Vec<Vec<i32>> = paths.iter().take(n).map(|p| p.active().to_vec()).collect();
 
     for fp in paths.iter().take(n) {
         let active = fp.active().to_vec();
@@ -186,7 +187,7 @@ pub fn read_fields(
         begin: start_bit,
         nbits: r.bit_pos() - start_bit,
     };
-    Ok(span)
+    Ok((span, captured))
 }
 
 /// Create/reset an entity at `index` (Go `readCreation`), return its index.
@@ -234,13 +235,19 @@ pub fn read_creation(
     Ok(())
 }
 
+/// An observation callback invoked after each decoded field block. Receives
+/// the entity index, whether it was a creation (cmd 2), the fields read.
+pub type ObserveHook<'a> = dyn FnMut(i32, bool, &[Vec<i32>]) + 'a;
+
 /// Go `OnPacketEntities` — the loop over `updated_entries`.
 /// Returns the field spans (id, begin, nbits) for the length-table check.
+/// `obs` (optional) is called for every decoded field block (inspect mode).
 pub fn on_packet_entities(
     schema: &Schema,
     store: &mut EntityStore,
     m: &crate::wire::CsvcMsgPacketEntities,
     pvs: bool,
+    mut obs: Option<&mut ObserveHook<'_>>,
 ) -> Result<Vec<FieldSpan>, String> {
     let data = m.entity_data.clone().unwrap_or_default();
     let entries = m.updated_entries.unwrap_or(0);
@@ -260,7 +267,10 @@ pub fn on_packet_entities(
             read_creation(schema, store, index, serial, class_id)?;
             // read the baseline fields then the actual update
             // (baseline handling in the caller since it needs baselines map)
-            let span = read_fields(schema, store, index, &mut r)?;
+            let (span, paths) = read_fields(schema, store, index, &mut r)?;
+            if let Some(h) = obs.as_deref_mut() {
+                h(index, true, &paths);
+            }
             spans.push(span);
             continue;
         }
@@ -277,7 +287,10 @@ pub fn on_packet_entities(
         match cmd {
             0 => {
                 store.entities.get_mut(&index).unwrap().active = true;
-                let span = read_fields(schema, store, index, &mut r)?;
+                let (span, paths) = read_fields(schema, store, index, &mut r)?;
+                if let Some(h) = obs.as_deref_mut() {
+                    h(index, false, &paths);
+                }
                 spans.push(span);
             }
             1 => {

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use super::frame::FrameKind;
 use crate::entity::state::{on_packet_entities, EntityStore, FieldSpan};
+use crate::loadout::observe::ObserveState;
 use crate::schema::model::Schema;
 use crate::wire::protobuf::{get_pb, read_varint};
 use crate::wire::CsvcMsgPacketEntities;
@@ -56,6 +57,51 @@ pub fn read_string_tables(data: &[u8], baselines: &mut HashMap<i32, Vec<u8>>) {
 
 /// Read-only full walk. Returns stats; errors are strings (first desync location).
 pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
+    let mut obs: Option<ObserveState> = None;
+    walk_inner(data, &mut obs)
+}
+
+/// Inspect walk (stage 4): full read-only walk that also collects the
+/// per-player "own" inventory and names (Go `Inspect`).
+pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
+    let mut obs = Some(ObserveState::new());
+    let stats = walk_inner(data, &mut obs)?;
+    Ok((stats, obs.unwrap_or_default()))
+}
+
+/// Stage 4: full `ReplayInfo` (key, map, patch, players) — the shape the
+/// desktop `import_match` returns as `info`.
+pub fn inspect_info(
+    data: &[u8],
+) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
+    use sha2::{Digest, Sha256};
+    let (stats, obs) = inspect(data)?;
+    let key = format!("{:x}", Sha256::digest(data));
+    let c = super::scan(data)?;
+
+    let players: Vec<crate::types::Player> = obs
+        .players()
+        .into_iter()
+        .map(|p| crate::types::Player {
+            id: crate::types::SteamId(p.id as u64),
+            name: p.name,
+            own: p.own,
+        })
+        .collect();
+
+    Ok((
+        crate::types::ReplayInfo {
+            key,
+            map: c.map,
+            patch: c.patch,
+            players,
+        },
+        stats,
+        obs,
+    ))
+}
+
+fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, String> {
     let frames = super::frame::read_frames(data)?;
     let mut stats = WalkStats {
         frames: frames.len(),
@@ -132,6 +178,8 @@ pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
                     &mut stats,
                     &mut want_new,
                     &mut new_parser,
+                    obs,
+                    false,
                 )?;
             }
         } else if fr.kind == FrameKind::FullSnapshot {
@@ -149,6 +197,8 @@ pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
                         &mut stats,
                         &mut want_new,
                         &mut new_parser,
+                        obs,
+                        true,
                     )?;
                 }
             }
@@ -170,6 +220,8 @@ fn walk_message_stream(
     stats: &mut WalkStats,
     want_new: &mut bool,
     new_parser: &mut NewParserFn<'_>,
+    obs: &mut Option<ObserveState>,
+    full_snapshot: bool,
 ) -> Result<(), String> {
     // Loop identical to Go stream.packet's message loop: ubitvar type, varuint size, bytes.
     use crate::wire::bits::Reader;
@@ -209,9 +261,36 @@ fn walk_message_stream(
                 }
                 if let Some(sc) = schema.as_ref() {
                     let pvs = m.has_pvs_vis_bits_deprecated.unwrap_or(0) > 0;
-                    let spans: Vec<FieldSpan> = on_packet_entities(sc, store, &m, pvs)?;
-                    stats.spans += spans.len();
-                    check_spans(&m, &spans)?;
+                    let mut collected: Vec<(i32, bool, Vec<Vec<i32>>)> = Vec::new();
+                    {
+                        let mut hook = |i: i32, created: bool, paths: &[Vec<i32>]| {
+                            collected.push((i, created, paths.to_vec()));
+                        };
+                        let spans: Vec<FieldSpan> =
+                            on_packet_entities(sc, store, &m, pvs, Some(&mut hook))?;
+                        stats.spans += spans.len();
+                        check_spans(&m, &spans)?;
+                    }
+                    if let Some(ob) = obs.as_mut() {
+                        ob.packets = stats.entity_packets;
+                        for (idx, created, paths) in &collected {
+                            if let Some(e) = store.entities.get(idx) {
+                                let cname = crate::loadout::ownership::e_class_name(sc, e);
+                                if crate::loadout::observe::watched_class(cname)
+                                    && crate::loadout::observe::watch(sc, e, paths, *created)
+                                {
+                                    let d = crate::loadout::observe::DeltaLog {
+                                        e_idx: *idx,
+                                        created: *created,
+                                        start: 0,
+                                        paths: paths.clone(),
+                                        names: Vec::new(),
+                                    };
+                                    ob.observe(sc, store, &d, full_snapshot);
+                                }
+                            }
+                        }
+                    }
                 }
             }
             _ => {}
