@@ -16,6 +16,7 @@ pub mod types;
 pub mod wire;
 
 pub mod demo;
+pub mod entity;
 pub mod schema;
 
 pub use error::{ReplayError, Stage};
