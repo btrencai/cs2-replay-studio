@@ -110,8 +110,17 @@ impl Schema {
                 self.fields[fid].decoder = Some(d);
             }
             FieldModel::FixedTable => {
-                // Fixed pointer: boolean only; polymorphic handled separately.
-                self.fields[fid].base_decoder = Some(Decoder::Bool);
+                // Fixed pointer: bool then (if polymorphic) a ubitvar type index.
+                if !self.fields[fid].poly_types.is_empty() {
+                    let poly_id = self.fields[fid].poly_serializer_id;
+                    let poly_types = self.fields[fid].poly_types.clone();
+                    self.fields[fid].base_decoder = Some(Decoder::PolyPtr {
+                        poly_id,
+                        poly_types,
+                    });
+                } else {
+                    self.fields[fid].base_decoder = Some(Decoder::Bool);
+                }
             }
             FieldModel::VariableArray => {
                 self.fields[fid].base_decoder = Some(Decoder::Unsigned);

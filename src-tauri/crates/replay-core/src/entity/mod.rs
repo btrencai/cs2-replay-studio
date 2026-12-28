@@ -1,4 +1,7 @@
-//! Entity-state layer: Huffman field-path decoding and (stage 3) entity state.
+//! Entity-state layer: Huffman field-path decoding, field state tree and
+//! entity update decoding (stage 3).
 
 pub mod field_path;
+pub mod field_state;
 pub mod huffman;
+pub mod state;

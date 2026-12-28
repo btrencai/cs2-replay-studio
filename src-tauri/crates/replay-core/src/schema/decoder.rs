@@ -62,18 +62,29 @@ pub enum Decoder {
     Fixed64,
     String,
     BinaryBlock,
-    Default,                                  // readVarUint32 -> U32
-    Ammo,                                     // readVarUint32 - 1
-    Component,                                // readBits(1)
-    ReadAngle(u32),                           // qangle with bitCount: 3x readAngle(n)
-    QAngleNoscale,                            // 3 x noscale float32 (bitCount >= 32)
-    QAnglePrecise,                            // qangle_precise
-    QAngleCoord,                              // bool x3 + readCoord
-    VectorNormal,                             // read3BitNormal
-    Vector { n: usize, inner: Box<Decoder> }, // n elements of the inner float decoder
-    FixedWidth { bits: u32, kind: FixedWidthKind },
+    Default,        // readVarUint32 -> U32
+    Ammo,           // readVarUint32 - 1
+    Component,      // readBits(1)
+    ReadAngle(u32), // qangle with bitCount: 3x readAngle(n)
+    QAngleNoscale,  // 3 x noscale float32 (bitCount >= 32)
+    QAnglePrecise,  // qangle_precise
+    QAngleCoord,    // bool x3 + readCoord
+    VectorNormal,   // read3BitNormal
+    Vector {
+        n: usize,
+        inner: Box<Decoder>,
+    }, // n elements of the inner float decoder
+    FixedWidth {
+        bits: u32,
+        kind: FixedWidthKind,
+    },
     FixedArray(Box<Decoder>), // same as scalar (decoder is chosen already)
     Vector3(Box<Decoder>),
+    /// Polymorphic pointer base: bool then (if true) ubitvar index into poly_types.
+    PolyPtr {
+        poly_id: i32,
+        poly_types: Vec<usize>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -189,6 +200,8 @@ impl Decoder {
                 d.decode(r)?.as_f32().unwrap_or(0.0),
                 d.decode(r)?.as_f32().unwrap_or(0.0),
             ])),
+            // PolyPtr is handled specially in entity::state::read_fields.
+            Decoder::PolyPtr { .. } => Err(WireError::BadInput("PolyPtr decoded via read_fields")),
         }
     }
 }

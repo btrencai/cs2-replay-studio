@@ -2,5 +2,7 @@
 
 pub mod frame;
 pub mod packet;
+pub mod walk;
 
 pub use frame::{read_frames, round_trip, scan, Container, Frame, FrameHeader};
+pub use walk::{walk, WalkStats};

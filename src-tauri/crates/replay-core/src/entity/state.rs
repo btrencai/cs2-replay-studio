@@ -1,0 +1,293 @@
+//! Entity state and the per-entity bookkeeping, ported from Go `entity.go`.
+//!
+//! `EntityStore` owns all entities. The decode flow mirrors Go's
+//! `OnPacketEntities` -> `readCreation` / `readFields`.
+
+use std::collections::HashMap;
+
+use super::field_path::{read_field_paths, FieldPath};
+use super::field_state::FieldState;
+use crate::schema::decoder::Decoder;
+use crate::schema::model::{FieldModel, Schema, SerializerId};
+use crate::wire::bits::Reader;
+
+#[derive(Debug, Clone, Default)]
+pub struct Entity {
+    pub index: i32,
+    pub serial: i32,
+    pub class_id: i32,
+    pub active: bool,
+    pub state: FieldState,
+    /// per-entity polymorphic serializer choice, indexed by poly_serializer_id.
+    pub poly_serializers: Vec<Option<SerializerId>>,
+    pub budget_slots: i64,
+}
+
+#[derive(Debug, Default)]
+pub struct EntityStore {
+    pub entities: HashMap<i32, Entity>,
+    pub path_cache: Vec<FieldPath>,
+    /// instance baselines from CDemoStringTables "instancebaseline" (class id -> bytes)
+    pub baselines: HashMap<i32, Vec<u8>>,
+}
+
+impl EntityStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+/// One entity's field block: `(id, begin_bit, bit_len)` (Go `fieldSpan`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FieldSpan {
+    pub id: i32,
+    pub begin: i64,
+    pub nbits: i64,
+}
+
+/// Go `getDecoderAndCollection`.
+pub fn get_decoder_and_collection(
+    schema: &Schema,
+    e: &Entity,
+    path: &[i32],
+) -> Option<(Decoder, bool)> {
+    let cls = schema.classes.get(&e.class_id)?;
+    let sid = cls.serializer?;
+    get_decoder_in_serializer(schema, e, sid, path, 0)
+}
+
+fn get_decoder_in_serializer(
+    schema: &Schema,
+    e: &Entity,
+    sid: SerializerId,
+    path: &[i32],
+    pos: usize,
+) -> Option<(Decoder, bool)> {
+    let fid = *schema.serializers[sid]
+        .fields
+        .get(*path.get(pos)? as usize)?;
+    let f = &schema.fields[fid];
+    let last = path.len() - 1;
+    match f.model {
+        FieldModel::FixedArray => f.decoder.clone().map(|d| (d, false)),
+        FieldModel::FixedTable => {
+            // Go: field.getDecoderAndCollection(fp, pos+1, ps) checks fp.last == pos
+            // (`pos` there is the field index), i.e. the pointer itself has no sub-path.
+            if last == pos {
+                return f.base_decoder.clone().map(|d| (d, false));
+            }
+            let ser = if f.poly_serializer_id >= 0
+                && (f.poly_serializer_id as usize) < e.poly_serializers.len()
+            {
+                e.poly_serializers[f.poly_serializer_id as usize]
+            } else {
+                f.serializer
+            };
+            get_decoder_in_serializer(schema, e, ser?, path, pos + 1)
+        }
+        FieldModel::VariableArray => {
+            // Go: field-level pos = index+1; `fp.last == pos` -> element, else collection size.
+            if last == pos + 1 {
+                f.child_decoder.clone().map(|d| (d, false))
+            } else {
+                f.base_decoder.clone().map(|d| (d, true))
+            }
+        }
+        FieldModel::VariableTable => {
+            // Go: `if fp.last >= pos+1` with pos=index+1 -> last >= index+2.
+            // On the longer path the next component is the table key (skipped);
+            // the sub-field index is at index+2 -> call with pos+2.
+            if last >= pos + 2 {
+                get_decoder_in_serializer(schema, e, f.serializer?, path, pos + 2)
+            } else {
+                f.base_decoder.clone().map(|d| (d, true))
+            }
+        }
+        FieldModel::Simple => f.decoder.clone().map(|d| (d, false)),
+    }
+}
+
+/// Decode one entity's field block: read field paths, then values (Go `readFields`).
+/// Returns the spans appended count (the caller records the span).
+pub fn read_fields(
+    schema: &Schema,
+    store: &mut EntityStore,
+    e_idx: i32,
+    r: &mut Reader,
+) -> Result<FieldSpan, String> {
+    let start_bit = r.bit_pos();
+
+    let mut paths = std::mem::take(&mut store.path_cache);
+    let n = read_field_paths(r, &mut paths).map_err(|e| e.to_string())?;
+
+    for fp in paths.iter().take(n) {
+        let active = fp.active().to_vec();
+        let e = store.entities.get(&e_idx).ok_or("missing entity")?;
+        let (decoder, update_collection) = match get_decoder_and_collection(schema, e, &active) {
+            Some(x) => x,
+            None => {
+                return Err(format!(
+                    "no serializer for polymorphic pointer at field path {active:?} (class {}, poly_serializers={:?}, len={})",
+                    e.class_id,
+                    e.poly_serializers,
+                    e.poly_serializers.len()
+                ))
+            }
+        };
+
+        // Polymorphic pointer base: bool; if true a ubitvar picks the serializer.
+        if let Decoder::PolyPtr {
+            poly_id,
+            poly_types,
+        } = &decoder
+        {
+            let is_active = r.read_boolean().map_err(|e| e.to_string())?;
+            let chosen = if is_active {
+                let idx = r.read_ubit_var().map_err(|e| e.to_string())? as usize;
+                let Some(&sid) = poly_types.get(idx) else {
+                    return Err(format!("polymorphic serializer index {idx} out of range"));
+                };
+                Some(sid)
+            } else {
+                None
+            };
+            let e = store.entities.get_mut(&e_idx).unwrap();
+            if *poly_id >= 0 && (*poly_id as usize) < e.poly_serializers.len() {
+                e.poly_serializers[*poly_id as usize] = chosen;
+            }
+            e.state
+                .set(&active, crate::schema::decoder::Value::Bool(is_active));
+            continue;
+        }
+
+        let val = decoder.decode(r).map_err(|e| e.to_string())?;
+
+        let e = store.entities.get_mut(&e_idx).unwrap();
+        if update_collection {
+            let new_len = match val.as_u64() {
+                Some(v) if v as usize <= super::field_state::MAX_FIELD_INDEX => v as usize,
+                _ => {
+                    return Err(format!(
+                        "variable collection size out of range (path {active:?})"
+                    ))
+                }
+            };
+            e.state.ensure_collection(&active, new_len);
+        } else {
+            e.state.set(&active, val);
+        }
+    }
+
+    paths.clear();
+    store.path_cache = paths;
+
+    let span = FieldSpan {
+        id: e_idx,
+        begin: start_bit,
+        nbits: r.bit_pos() - start_bit,
+    };
+    Ok(span)
+}
+
+/// Create/reset an entity at `index` (Go `readCreation`), return its index.
+pub fn read_creation(
+    schema: &Schema,
+    store: &mut EntityStore,
+    index: i32,
+    serial: i32,
+    class_id: i32,
+) -> Result<(), String> {
+    let cls = schema
+        .classes
+        .get(&class_id)
+        .ok_or_else(|| format!("unable to find new class {class_id}"))?;
+
+    let keep_identity = match store.entities.get(&index) {
+        Some(e) => e.active && e.serial == serial && e.class_id == class_id,
+        None => false,
+    };
+
+    if !keep_identity {
+        store.entities.insert(
+            index,
+            Entity {
+                index,
+                serial,
+                class_id,
+                active: true,
+                state: FieldState::new(),
+                poly_serializers: vec![None; cls.poly_count],
+                budget_slots: 0,
+            },
+        );
+    } else {
+        let e = store.entities.get_mut(&index).unwrap();
+        e.state = FieldState::new();
+        e.poly_serializers = vec![None; cls.poly_count];
+    }
+
+    // Decode the class instance baseline (Go: `if baseline := p.classBaselines[classID]; baseline != nil`).
+    if let Some(baseline) = store.baselines.get(&class_id).cloned() {
+        let mut br = Reader::new(&baseline);
+        let _ = read_fields(schema, store, index, &mut br)?;
+    }
+    Ok(())
+}
+
+/// Go `OnPacketEntities` — the loop over `updated_entries`.
+/// Returns the field spans (id, begin, nbits) for the length-table check.
+pub fn on_packet_entities(
+    schema: &Schema,
+    store: &mut EntityStore,
+    m: &crate::wire::CsvcMsgPacketEntities,
+    pvs: bool,
+) -> Result<Vec<FieldSpan>, String> {
+    let data = m.entity_data.clone().unwrap_or_default();
+    let entries = m.updated_entries.unwrap_or(0);
+    let mut r = Reader::new(&data);
+    let mut spans: Vec<FieldSpan> = Vec::new();
+    let mut index: i32 = -1;
+
+    for _ in 0..entries {
+        index += r.read_ubit_var().map_err(|e| e.to_string())? as i32 + 1;
+        let cmd = r.read_bits(2).map_err(|e| e.to_string())?;
+        if cmd == 2 {
+            let class_id = r
+                .read_bits(schema.class_id_size)
+                .map_err(|e| e.to_string())? as i32;
+            let serial = r.read_bits(17).map_err(|e| e.to_string())? as i32;
+            let _baseline_tag = r.read_var_uint32().map_err(|e| e.to_string())?;
+            read_creation(schema, store, index, serial, class_id)?;
+            // read the baseline fields then the actual update
+            // (baseline handling in the caller since it needs baselines map)
+            let span = read_fields(schema, store, index, &mut r)?;
+            spans.push(span);
+            continue;
+        }
+        if cmd == 0 && pvs {
+            let skipped = r.read_bits(2).map_err(|e| e.to_string())? & 1 != 0;
+            if skipped {
+                // this entry has no field data
+                continue;
+            }
+        }
+        if !store.entities.contains_key(&index) {
+            return Err(format!("unable to find existing entity {index}"));
+        }
+        match cmd {
+            0 => {
+                store.entities.get_mut(&index).unwrap().active = true;
+                let span = read_fields(schema, store, index, &mut r)?;
+                spans.push(span);
+            }
+            1 => {
+                // Leaving visibility set: keeps fields & serial.
+            }
+            3 => {
+                store.entities.get_mut(&index).unwrap().active = false;
+            }
+            _ => return Err("bad entity command".into()),
+        }
+    }
+    Ok(spans)
+}

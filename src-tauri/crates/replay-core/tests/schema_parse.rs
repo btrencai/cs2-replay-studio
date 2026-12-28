@@ -1,7 +1,8 @@
 //! Stage 3 validation: parse the real demo's FlattenedSerializer schema.
 //!
 //! Ignored unless REPLAY_CORE_DEMO is set (local sample).
-//! Walks decompressed frames: kind 4 (SendTables) -> CSVCMsg_FlattenedSerializer -> Schema.
+//! Walks decompressed frames: kind 4 (SendTables) -> CSVCMsg_FlattenedSerializer -> Schema,
+//! and kind 5 (ClassInfo) -> CDemoClassInfo -> classes.
 
 use replay_core::demo::frame::FrameKind;
 use replay_core::demo::read_frames;
@@ -34,11 +35,20 @@ fn parse_schema_from_local_demo() {
                 }
             }
         }
+        if fr.kind == FrameKind::ClassInfo {
+            if let Ok(ci) =
+                <replay_core::wire::CDemoClassInfo as prost::Message>::decode(fr.data.as_slice())
+            {
+                schema.on_demo_class_info(&ci);
+            }
+        }
     }
     println!(
-        "send_tables_frames={send_tables_frames} parsed_ok={parsed_ok} serializers={} fields={}",
+        "send_tables_frames={send_tables_frames} parsed_ok={parsed_ok} serializers={} fields={} classes={}",
         schema.serializers.len(),
-        schema.fields.len()
+        schema.fields.len(),
+        schema.classes.len()
     );
     assert!(parsed_ok > 0, "expected at least one parsed schema");
+    assert!(!schema.classes.is_empty(), "expected class info");
 }
