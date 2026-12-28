@@ -15,6 +15,7 @@ import {
   wearClass,
   wornSkin,
   sideAvailable,
+  applyWornSkins,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = [
@@ -97,4 +98,32 @@ test("side weapon pool: T keeps Galil, CT keeps M4 and never sees AK", () => {
   expect(sideAvailable(3, 60)).toBe(true);
   expect(sideAvailable(3, 7)).toBe(false);
   expect(sideAvailable(3, 13)).toBe(false);
+});
+test("applyWornSkins makes each player's own worn skin the starting draft", () => {
+  const a = {
+    name: "a",
+    id: "1",
+    own: { 2: [7], 3: [16] },
+    skins: {
+      2: { 7: { kit: 639, seed: 345, wear: 0.09, stickers: [] } },
+      3: { 16: { kit: 1266, seed: 273, wear: 0.129, stickers: [] } },
+    },
+  };
+  const b = {
+    name: "b",
+    id: "2",
+    own: { 2: [7], 3: [16] },
+    skins: {
+      2: { 7: { kit: 302, seed: 11, wear: 0.02, stickers: [] } },
+      3: { 16: { kit: 695, seed: 22, wear: 0.03, stickers: [] } },
+    },
+  };
+  const draft = preset();
+  const da = applyWornSkins(draft, a);
+  const db = applyWornSkins(draft, b);
+  expect(da.teams[2].picks[7].kit).toBe(639);
+  expect(da.teams[3].picks[16].kit).toBe(1266);
+  expect(db.teams[2].picks[7].kit).toBe(302);
+  expect(db.teams[3].picks[16].kit).toBe(695);
+  expect(da.teams[2].picks[7].kit).not.toBe(db.teams[2].picks[7].kit);
 });

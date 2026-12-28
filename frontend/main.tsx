@@ -31,6 +31,7 @@ import {
   owned,
   firstOwned,
   wornSkin,
+  applyWornSkins,
   other,
   sideName,
   type Settings,
@@ -178,7 +179,7 @@ function App() {
   const folder = (configs: boolean) =>
     invoke("open_folder", { configs }).catch(fail);
   function choose(p: Player) {
-    update({ preferredPlayer: p.id });
+    update({ preferredPlayer: p.id, draft: applyWornSkins(draft, p) });
     if (!owned(p, side, key)) {
       const next = firstOwned(p, side);
       if (next !== undefined) select(next);
@@ -199,8 +200,14 @@ function App() {
       setMatch(data);
       if (!data.info.players.length) throw Error("这份回放没有可选择的玩家。");
       replace((s) => {
-        const p = data.info.players.find((p) => p.id === s.preferredPlayer);
-        return { ...s, preferredPlayer: p?.id ?? data.info.players[0].id };
+        const p =
+          data.info.players.find((p) => p.id === s.preferredPlayer) ??
+          data.info.players[0];
+        return {
+          ...s,
+          preferredPlayer: p.id,
+          draft: applyWornSkins(s.draft, p),
+        };
       });
       show("players");
     } catch (e) {
@@ -243,7 +250,7 @@ function App() {
         new URLSearchParams(location.search).get("preview") === "editor"
       ) {
         const id = "preview-player";
-        setMatch({
+        const previewMatch: Match = {
           file: "C:\\CS2\\replays\\mirage-preview.dem",
           info: {
             map: "de_mirage",
@@ -282,7 +289,8 @@ function App() {
               },
             ],
           },
-        });
+        };
+        setMatch(previewMatch);
         const previewSide =
           new URLSearchParams(location.search).get("side") === "3"
             ? 3
@@ -290,6 +298,7 @@ function App() {
         replace((s) => ({
           ...s,
           preferredPlayer: id,
+          draft: applyWornSkins(s.draft, previewMatch.info.players[0]),
           ...(previewSide ? { side: previewSide } : {}),
         }));
       }

@@ -120,6 +120,41 @@ export const firstOwned = (
   }
   return undefined;
 };
+/** Put a player's actually worn skins into the draft for both sides. */
+export function applyWornSkins(plan: Plan, p: Player | undefined): Plan {
+  if (!p) return plan;
+  let out = plan;
+  for (const s of sides) {
+    const own = p.own?.[s] ?? [];
+    let team = out.teams[s];
+    const knife = own.find((v) => isKnife(v));
+    if (knife !== undefined) team = { ...team, knife };
+    const slots: number[] = [];
+    for (const v of own) {
+      const k = isKnife(v) || v === 59 || v === 42 ? 42 : v;
+      if (!slots.includes(k)) slots.push(k);
+    }
+    for (const slot of slots) {
+      const w = wornSkin(p, s, slot);
+      if (!w) continue;
+      const cur = slot === 42 ? team.picks[team.knife] : team.picks[slot];
+      if (!cur) continue;
+      const def = guns[cur.id]?.skins.find((x) => x.id === w.kit);
+      if (!def) continue;
+      const next: Choice = {
+        ...cur,
+        keep: false,
+        kit: def.id,
+        seed: Math.round(w.seed),
+        wear: clamp(w.wear, def.min, def.max),
+        stickers: w.stickers,
+      };
+      team = { ...team, picks: { ...team.picks, [cur.id]: next } };
+    }
+    out = setTeam(out, s, team);
+  }
+  return out;
+}
 export const clamp = (x: number, min: number, max: number) =>
   Math.max(min, Math.min(x, max));
 export const wearLabels = [

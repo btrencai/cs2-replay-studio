@@ -115,4 +115,5 @@
 - 撤销上一轮的「本场装备」独立总览页，恢复原来的三栏编辑器布局。
 - 侧栏默认筛选恢复为「全部装备」，但按阵营可用武器池过滤：T 匪方显示 AK-47、加利尔 AR、AWP、SSG 08 等，CT 警方显示 M4A1-S、M4A4、USP-S、AWP 等，不再出现 CT 看到 AK、T 看到 M4A1-S 的串阵营显示。
 - 本场自有装备仍带「本场」标并显示本场皮肤；点选任意装备后仍可照原界面在涂装画廊换肤。
+- **按玩家加载本场皮肤**：`applyWornSkins(draft, player)` 在导入及切换玩家时把该玩家两边自有装备的 WornSkin 写入草稿（kit/seed/wear/stickers）。主标题、画廊当前涂装和右侧本场装备会随玩家变化，不再所有玩家共用同一个预设皮肤。
 - 截图：`ui-loadout-restored.png`（T 匪方，含加利尔 AR）、`ui-loadout-restored-ct.png`（CT 警方）。
