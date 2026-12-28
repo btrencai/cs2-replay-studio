@@ -12,7 +12,8 @@ import struct
 import subprocess
 from pathlib import Path
 
-DEFAULT_EXE = Path(__file__).resolve().parents[2] / "src-tauri" / "binaries" / "source2.exe"
+# The frozen baseline Go codec copy (local only; after stage 8 the Go tree is gone).
+DEFAULT_EXE = Path(__file__).resolve().parents[2] / ".work" / "baseline" / "source2.exe"
 
 
 def inspect(exe: Path, data: bytes) -> dict:
