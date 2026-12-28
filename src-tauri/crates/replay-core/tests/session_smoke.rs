@@ -40,4 +40,15 @@ fn session_open_and_render() {
         .expect("render");
     println!("rendered {} bytes", out.bytes.len());
     assert!(out.bytes.len() != data.len());
+
+    // a failed render (unknown player) must not break the usable session
+    let bad = s.render(SteamId(1), &edits, &mut p);
+    assert!(bad.is_err(), "unknown player must error");
+    let again = s
+        .render(SteamId(76561199094755545), &edits, &mut p)
+        .expect("render after failure");
+    assert_eq!(
+        again.bytes, out.bytes,
+        "failed render must not change the session"
+    );
 }
