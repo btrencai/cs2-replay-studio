@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "映彩",
+  "productName": "CS2 Replay Studio",
   "version": "1.0.0",
   "identifier": "local.replaystudio.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "映彩 · CS2 回放换肤",
+        "title": "CS2 Replay Studio · CS2 回放换肤",
         "width": 1440,
         "height": 920,
         "minWidth": 960,

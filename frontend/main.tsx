@@ -354,7 +354,7 @@ function App() {
       >
         <Logo size={42} />
         <div>
-          <strong>映彩</strong>
+          <strong>CS2 Replay Studio</strong>
           <span>正在载入装备目录…</span>
         </div>
       </div>
@@ -378,7 +378,7 @@ function App() {
       >
         <div className="brand">
           <Logo size={30} />
-          映彩
+          CS2 Replay Studio
           <span className="brand-sub">CS2 回放换肤</span>
         </div>
         {match && (

@@ -1,4 +1,4 @@
-/* 映彩 · 最终视觉层
+/* CS2 Replay Studio · 最终视觉层
    在既有三栏工作流上统一色彩、表面、控件、状态与响应式细节。 */
 
 .workspace[data-theme="light"] {
@@ -230,8 +230,9 @@ select,
 
 .brand {
   gap: 8px;
-  font-size: 1.32em;
-  letter-spacing: 0.02em;
+  font-size: 1.12em;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .brand > svg {
@@ -1213,9 +1214,9 @@ progress::-webkit-progress-value {
 
 .welcome-card h1 {
   margin-top: 3px;
-  font-size: 34px;
+  font-size: 32px;
   font-weight: 680;
-  letter-spacing: 0.12em;
+  letter-spacing: -0.015em;
   line-height: 1.35;
 }
 

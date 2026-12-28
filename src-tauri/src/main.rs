@@ -214,5 +214,5 @@ fn main() {
             export_match
         ])
         .run(tauri::generate_context!())
-        .expect("无法启动映彩");
+        .expect("无法启动 CS2 Replay Studio");
 }

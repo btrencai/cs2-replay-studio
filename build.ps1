@@ -71,7 +71,7 @@ try {
     }
     Invoke-ProjectTool cargo $tests
     if ($TestOnly) { return }
-    $output = Join-Path $PSScriptRoot '映彩.exe'
+    $output = Join-Path $PSScriptRoot 'CS2ReplayStudio.exe'
     Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\replay-studio.exe" -Destination $output -Force
     Write-Host "Built $output"
 } finally {

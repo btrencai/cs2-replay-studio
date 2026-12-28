@@ -2,6 +2,8 @@ name: Build and Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -15,7 +17,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -69,9 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
           $exe = "src-tauri\target\release\replay-studio.exe"
           if (-not (Test-Path -LiteralPath $exe)) { throw "replay-studio.exe was not produced" }
-          $output = Join-Path $PWD "映彩.exe"
+          $output = Join-Path $PWD "CS2ReplayStudio.exe"
           Copy-Item -LiteralPath $exe -Destination $output -Force
-          if (-not (Test-Path -LiteralPath $output)) { throw "映彩.exe was not produced" }
+          if (-not (Test-Path -LiteralPath $output)) { throw "CS2ReplayStudio.exe was not produced" }
           Get-Item -LiteralPath $output | Format-List Name,Length
 
       - name: Run Rust tests
@@ -82,46 +84,46 @@ jobs:
       - name: Add checksum
         shell: pwsh
         run: |
-          $output = Join-Path $PWD "映彩.exe"
+          $output = Join-Path $PWD "CS2ReplayStudio.exe"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLower()
-          $line = "$hash  映彩.exe"
+          $line = "$hash  CS2ReplayStudio.exe"
           [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), $line + "`n", [System.Text.UTF8Encoding]::new($false))
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: yingcai-windows-x64
+          name: cs2-replay-studio-windows-x64
           path: |
-            映彩.exe
+            CS2ReplayStudio.exe
             SHA256SUMS.txt
           if-no-files-found: error
 
   publish:
     name: Publish GitHub Release
     needs: build
-    if: ${{ github.ref_type == 'tag' || inputs.tag != '' }}
+    if: ${{ github.ref_type == 'tag' || github.ref == 'refs/heads/main' || inputs.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || format('v{0}-main.{1}', github.run_number, github.run_attempt)) }}
+      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') || github.ref_type == 'branch' }}
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@v8
         with:
-          name: yingcai-windows-x64
+          name: cs2-replay-studio-windows-x64
           path: dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "映彩 ${{ env.RELEASE_TAG }}"
+          name: "CS2 Replay Studio ${{ env.RELEASE_TAG }}"
           body: |
-            ## 映彩 ${{ env.RELEASE_TAG }}
+            ## CS2 Replay Studio ${{ env.RELEASE_TAG }}
 
-            Windows x64 便携版。下载 `映彩.exe` 并放到可写文件夹运行，需要已安装 WebView2。
+            Windows x64 便携版。下载 `CS2ReplayStudio.exe` 并放到可写文件夹运行，需要已安装 WebView2。
 
             - 支持 `.dem`、`.dem.bz2` 与 `.zip` 回放导入
             - 导出到程序旁的 `replays/` 目录，原回放不会被覆盖
@@ -131,10 +133,10 @@ jobs:
 
             | 文件 | 说明 |
             | --- | --- |
-            | `映彩.exe` | Windows x64 便携版 |
+            | `CS2ReplayStudio.exe` | Windows x64 便携版 |
             | `SHA256SUMS.txt` | SHA-256 校验值 |
           files: |
-            dist/映彩.exe
+            dist/CS2ReplayStudio.exe
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true

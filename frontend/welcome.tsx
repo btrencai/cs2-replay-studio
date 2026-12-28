@@ -12,8 +12,8 @@ export function Welcome({ onOpen }: { onOpen: () => void }) {
     <main className="welcome">
       <section className="welcome-card" aria-labelledby="welcome-title">
         <Logo size={56} />
-        <p className="welcome-kicker">CS2 REPLAY STUDIO</p>
-        <h1 id="welcome-title">映彩</h1>
+        <p className="welcome-kicker">PLAY. REWEAR. REPLAY.</p>
+        <h1 id="welcome-title">CS2 Replay Studio</h1>
         <p className="welcome-sub">把理想装备，带进每一场回放。</p>
         <p className="welcome-lead">
           导入 CS2 回放，按玩家自由搭配武器、刀具、手套与印花，
