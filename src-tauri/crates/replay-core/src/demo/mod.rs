@@ -3,4 +3,4 @@
 pub mod frame;
 pub mod packet;
 
-pub use frame::{round_trip, scan, Container, Frame, FrameHeader};
+pub use frame::{read_frames, round_trip, scan, Container, Frame, FrameHeader};

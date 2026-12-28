@@ -147,6 +147,35 @@ pub fn round_trip(inp: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Read all frames in order, with the body decompressed (`data`).
+pub fn read_frames(inp: &[u8]) -> Result<Vec<Frame<'_>>, String> {
+    let mut out = Vec::new();
+    let mut i = HEADER_LEN;
+    while i < inp.len() {
+        let pos = i;
+        let cmd = read_varint(inp, &mut i).map_err(|e| e.to_string())? as u8;
+        let tick = read_varint(inp, &mut i).map_err(|e| e.to_string())? as i32;
+        let sz = read_varint(inp, &mut i).map_err(|e| e.to_string())? as usize;
+        if i + sz > inp.len() {
+            return Err("无效的回放帧。".into());
+        }
+        let body = &inp[i..i + sz];
+        i += sz;
+        let compressed = cmd & 64 != 0;
+        let data = expand(cmd, body)?;
+        out.push(Frame {
+            pos,
+            cmd,
+            kind: FrameKind::from_cmd(cmd),
+            tick,
+            body,
+            data,
+            compressed,
+        });
+    }
+    Ok(out)
+}
+
 /// Read-only scan of the frame stream.
 ///
 /// Validates: PBDEMS2 header, info/index offsets, frame varints, tick range.

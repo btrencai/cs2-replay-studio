@@ -23,6 +23,21 @@ pub struct QuantizedFloatDecoder {
 }
 
 impl QuantizedFloatDecoder {
+    /// A noscale decoder (bitcount 32): used as fallback when a schema's
+    /// quantized-float parameters fail validation.
+    pub fn default_noscale() -> Self {
+        QuantizedFloatDecoder {
+            low: 0.0,
+            high: 1.0,
+            high_low_mul: 0.0,
+            dec_mul: 0.0,
+            offset: 0.0,
+            bitcount: 32,
+            flags: 0,
+            no_scale: true,
+        }
+    }
+
     pub fn new(
         bit_count: i32,
         flags: Option<i32>,

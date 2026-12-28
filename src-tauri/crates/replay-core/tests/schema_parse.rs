@@ -1,0 +1,44 @@
+//! Stage 3 validation: parse the real demo's FlattenedSerializer schema.
+//!
+//! Ignored unless REPLAY_CORE_DEMO is set (local sample).
+//! Walks decompressed frames: kind 4 (SendTables) -> CSVCMsg_FlattenedSerializer -> Schema.
+
+use replay_core::demo::frame::FrameKind;
+use replay_core::demo::read_frames;
+use replay_core::schema::Schema;
+use replay_core::wire::protobuf::{get_pb, read_varint};
+
+#[test]
+#[ignore = "set REPLAY_CORE_DEMO to a local CS2 demo file"]
+fn parse_schema_from_local_demo() {
+    let path = std::env::var("REPLAY_CORE_DEMO").expect("set REPLAY_CORE_DEMO");
+    let data = std::fs::read(&path).expect("read demo");
+    let frames = read_frames(&data).expect("read frames");
+
+    let mut schema = Schema::new();
+    let mut send_tables_frames = 0usize;
+    let mut parsed_ok = 0usize;
+    for fr in &frames {
+        if fr.kind == FrameKind::SendTables {
+            send_tables_frames += 1;
+            if let Some(payload) = get_pb(&fr.data, 1) {
+                let mut k = 0usize;
+                if let Ok(len) = read_varint(payload, &mut k) {
+                    let msg_bytes = &payload[k..k + len as usize];
+                    let msg: replay_core::wire::CsvcMsgFlattenedSerializer =
+                        prost::Message::decode(msg_bytes).unwrap_or_default();
+                    match schema.parse_flattened_serializer(&msg) {
+                        Ok(()) => parsed_ok += 1,
+                        Err(e) => println!("parse error: {e}"),
+                    }
+                }
+            }
+        }
+    }
+    println!(
+        "send_tables_frames={send_tables_frames} parsed_ok={parsed_ok} serializers={} fields={}",
+        schema.serializers.len(),
+        schema.fields.len()
+    );
+    assert!(parsed_ok > 0, "expected at least one parsed schema");
+}
