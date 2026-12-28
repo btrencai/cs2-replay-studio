@@ -12,7 +12,7 @@
 | 3 恢复实体状态 | 已交付只读实体解码 + length table 核对（[stage-3.md](stage-3.md)） |
 | 4 复现装备归属 | 已交付：inspect 玩家/own 与 Go 基线 6/6 一致（[stage-4.md](stage-4.md)） |
 | 5 生成回放 | 已交付：write_demo 与 Go 导出逐字节一致（[stage-5.md](stage-5.md)） |
-| 6 验证回放 | 已交付：verifyLayout/verify_demo + render（[stage-6.md](stage-6.md)） |
+| 6 验证回放 | 已交付：verifyLayout/verify_demo + auditChanges 回读 + A/B/A 稳定 + 双向（[stage-6.md](stage-6.md)） |
 | 7 接入桌面 | 已交付：codec.rs 改为进程内 replay-core（[stage-7.md](stage-7.md)） |
 | 8 完成切换 | 进行中：Go 源码已删，Rust-only 构建通过（[stage-8.md](stage-8.md)） |
 

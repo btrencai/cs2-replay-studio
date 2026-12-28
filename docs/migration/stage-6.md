@@ -12,6 +12,22 @@
   → 通过才返回 `VerifiedDemo`。
 - 贴纸端到端对比：`StickerPolicy::Replace`（单枚）与 `Clear` 两种都与 Go 一致。
 
+## 本轮新增（round 6）
+
+- `rewrite/apply.rs`：`apply_items` 现在接收 `packet`（Go `nPackets`）和 `assertions`，
+  每次实际写入后 push 一条 `Assertion { packet, ent, changes }`（Go `review`）。
+- `demo::WriteWalkResult` 增加 `assertions`；`write_demo` 返回它；`WalkCtx.packets`
+  按 Go 的 `nPackets` 计数（checkSpans 时 +1）。
+- `verify/changes.rs`：`verify_assertions(out, assertions)` —— Go `auditChanges` 的移植：
+  从头再走一遍候选输出（全新 Schema/EntityStore），按相同 packet 计数，对照
+  `Changes`：`F` 比 float32 位模式、属性列表字段比 `nvec`、其余比 `num`。全部消费完毕才算通过。
+- `ReplaySession::render` 在 verify_demo 之后调用 `verify_assertions`。
+- 新测试（均 `#[ignore]`，需 `REPLAY_CORE_DEMO`）：
+  - `verify_changes.rs`：AK / 贴纸 / 手套+刀+AK 三组 —— 断言 2 / 2 / 6 条，audit 通过
+  - `export_stability.rs`：A/B/A 稳定（第 1、3 次相同；B 与 A 不同；输入不变）
+  - `bidirectional.rs`：Rust 读 Go 导出的 `inspect_info` 通过；Go `source2.exe` 读
+    Rust 输出经 `demo_info.py` 也通过
+
 ## 本机实测
 
 - `verify_demo(original)` 通过：frames=6209 packets=6175 lengths=24336 headers=24514
@@ -20,10 +36,10 @@
 - 贴纸：`2,7,707,417,0.008,1|4,4963,0.1,-36` 与 `…|`（Clear）均与 Go 导出一致
   （1,441,808 / 1,441,698 字节）。
 - `ReplaySession::open`+`render` 冒烟通过：输出 1,441,698 字节。
+- auditChanges 逐项回读：AK→2 断言、贴纸→2、combo→6，全部通过。
 
 ## 待做（阶段 6 余项）
 
-- [ ] `auditChanges` 等价物：逐项回读修改值（现在只做 inspect 复核 + 形状比对）
-- [ ] 双向对比（Go 读 Rust 产物 / Rust 读 Go 产物）自动化
 - [ ] 实机 CS2 播放/跳转验收（需游戏，无法在此环境）
-- [ ] 连续导出 A/B/A 稳定性（第一次与第三次 A 相同）
+- [ ] 30 人基线样本（本地不可得）
+- [ ] 其他地图 / 掉落拾取样本
