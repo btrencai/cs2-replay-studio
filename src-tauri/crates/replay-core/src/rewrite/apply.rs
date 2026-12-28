@@ -22,9 +22,21 @@ pub struct WriteDelta {
     pub nbits: i64,
 }
 
+/// Go `review`: one written change set recorded for the read-back audit
+/// (`auditChanges`): packet counter, entity index, and name -> expected value.
+#[derive(Debug, Clone)]
+pub struct Assertion {
+    pub packet: usize,
+    pub ent: i32,
+    pub changes: super::delta::Changes,
+}
+
 /// Go `applyItems(p, m)`: returns new entity data when anything changed.
 /// `spans` is mutated in place (nbits updated for changed entities).
 /// `end_ent_bits` = `bpos(r)` after the entity loop (Go `endEntBits`).
+/// `packet` = the Go `nPackets` counter for this packet; each applied change set
+/// is pushed to `assertions` for the read-back audit.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_items(
     ws: &mut WriteState,
     schema: &Schema,
@@ -33,6 +45,8 @@ pub fn apply_items(
     spans: &mut [FieldSpan],
     deltas: &[WriteDelta],
     end_ent_bits: usize,
+    packet: usize,
+    assertions: &mut Vec<Assertion>,
 ) -> Result<Option<Vec<u8>>, String> {
     let src = m.entity_data.clone().unwrap_or_default();
     let mut w = Writer::new();
@@ -90,6 +104,11 @@ pub fn apply_items(
         if !found {
             return Err("missing length".into());
         }
+        assertions.push(Assertion {
+            packet,
+            ent: d.e_idx,
+            changes: c,
+        });
     }
     if last == 0 {
         return Ok(None);

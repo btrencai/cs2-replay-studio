@@ -19,6 +19,8 @@ use crate::wire::snappy;
 pub struct WriteWalkResult {
     pub out: Vec<u8>,
     pub changed_any: bool,
+    /// Go `assertions`: one per applied change set (read-back audit input).
+    pub assertions: Vec<crate::rewrite::apply::Assertion>,
 }
 
 /// Go `replaceSpans(body, blob)`: set field 7 = entity data, field 13 = sizes.
@@ -41,6 +43,10 @@ struct WalkCtx {
     schema: Option<Schema>,
     store: EntityStore,
     full_snapshot: bool,
+    /// Go `nPackets` — increments per entity packet (checkSpans).
+    packets: usize,
+    /// Go `assertions` — the read-back audit records.
+    assertions: Vec<crate::rewrite::apply::Assertion>,
 }
 
 impl WalkCtx {
@@ -119,6 +125,8 @@ impl WalkCtx {
                     let pvs = m.has_pvs_vis_bits_deprecated.unwrap_or(0) > 0;
                     let mut dec = on_packet_entities_traced(sc, &mut self.store, &m, pvs)?;
                     check_spans(&m, &dec.spans)?;
+                    self.packets += 1;
+                    let packet = self.packets;
                     if let Some(new_entity_data) = apply_items(
                         &mut self.ws,
                         sc,
@@ -127,6 +135,8 @@ impl WalkCtx {
                         &mut dec.spans,
                         &dec.deltas,
                         dec.end_ent_bits as usize,
+                        packet,
+                        &mut self.assertions,
                     )? {
                         rep = Some(replace_spans(&raw, &new_entity_data, &dec.spans)?);
                     }
@@ -188,6 +198,8 @@ pub fn write_demo(
         schema: None,
         store: EntityStore::new(),
         full_snapshot: false,
+        packets: 0,
+        assertions: Vec::new(),
     };
 
     let mut out: Vec<u8> = Vec::with_capacity(data.len());
@@ -273,5 +285,6 @@ pub fn write_demo(
     Ok(WriteWalkResult {
         out,
         changed_any: ctx.ws.changed_any,
+        assertions: ctx.assertions,
     })
 }

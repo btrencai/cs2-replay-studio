@@ -117,6 +117,9 @@ impl ReplaySession {
                 "回放结构、实体顺序或涂装回读校验未通过。",
             ));
         }
+        // Read-back audit: re-decode the candidate and compare every written value.
+        crate::verify::changes::verify_assertions(&r.out, &r.assertions)
+            .map_err(|e| ReplayError::new(Stage::Verify, e))?;
         progress(Progress {
             label: "保存",
             percent: 100,
