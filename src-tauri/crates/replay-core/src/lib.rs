@@ -15,6 +15,8 @@ mod session;
 pub mod types;
 pub mod wire;
 
+pub mod demo;
+
 pub use error::{ReplayError, Stage};
 pub use session::{ReplaySession, VerifiedDemo};
 pub use types::{
