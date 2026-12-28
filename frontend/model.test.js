@@ -13,6 +13,7 @@ import {
   restore,
   initial,
   wearClass,
+  wornSkin,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = [
@@ -67,4 +68,23 @@ test("invalid plans cannot replace the draft", () => {
   expect(() => readPlan(bad)).toThrow();
   expect(() => readPlan({})).toThrow();
   expect(() => readPlan([])).toThrow();
+});
+test("worn skins are looked up per side, never summed across sides", () => {
+  const p = {
+    name: "p",
+    id: "1",
+    own: { 2: [7, 515], 3: [7] },
+    skins: {
+      2: {
+        7: { kit: 639, seed: 384.39, wear: 0.2, stickers: [] },
+        515: { kit: 1110, seed: 45, wear: 0.118, stickers: [] },
+      },
+      3: { 7: { kit: 302, seed: 111, wear: 0.02, stickers: [] } },
+    },
+  };
+  expect(wornSkin(p, 2, 7)?.kit).toBe(639);
+  expect(wornSkin(p, 3, 7)?.kit).toBe(302);
+  expect(wornSkin(p, 2, 9)).toBeUndefined();
+  expect(wornSkin(p, 2, 42)?.kit).toBe(1110);
+  expect(wornSkin(p, 3, 42)).toBeUndefined();
 });

@@ -16,6 +16,8 @@ use crate::schema::model::Schema;
 pub struct Inventory {
     pub name: String,
     pub own: HashSet<(u8, u16)>, // (team, item id)
+    /// (team, item id) -> the skin the owned item wears in this match
+    pub skins: HashMap<(u8, u16), crate::types::WornSkin>,
 }
 
 /// Collected actors by steam id; also `loose` drop tracking (stage 5 will need `drops`).
@@ -90,6 +92,14 @@ impl ObserveState {
         let is_pawn = cname == PAWN;
         if (team == 2 || team == 3) && (is_pawn || original(schema, e) == user) {
             a.own.insert((team as u8, id as u16));
+            let attrs = crate::loadout::attributes::read_attributes(
+                schema,
+                e,
+                if is_pawn { ATTR_G } else { ATTR_W },
+            );
+            if let Some(w) = crate::loadout::attributes::worn_skin(&attrs) {
+                a.skins.insert((team as u8, id as u16), w);
+            }
         }
 
         if a.name.is_empty() {
@@ -127,6 +137,11 @@ impl ObserveState {
                     .collect();
                 own2.sort();
                 own3.sort();
+                let mut skins: BTreeMap<u8, BTreeMap<u16, crate::types::WornSkin>> =
+                    BTreeMap::new();
+                for (&(t, i), w) in &a.skins {
+                    skins.entry(t).or_default().insert(i, w.clone());
+                }
                 PlayerOwn {
                     id: *id,
                     name: if a.name.is_empty() {
@@ -135,6 +150,7 @@ impl ObserveState {
                         a.name.clone()
                     },
                     own: BTreeMap::from([(2u8, own2), (3u8, own3)]),
+                    skins,
                 }
             })
             .collect();
@@ -152,6 +168,7 @@ pub struct PlayerOwn {
     pub id: i64,
     pub name: String,
     pub own: BTreeMap<u8, Vec<u16>>,
+    pub skins: BTreeMap<u8, BTreeMap<u16, crate::types::WornSkin>>,
 }
 
 /// Find the controller entity index for an entity (pawn -> m_hDefaultController;

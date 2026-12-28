@@ -297,8 +297,21 @@ pub fn on_packet_entities(
     store: &mut EntityStore,
     m: &crate::wire::CsvcMsgPacketEntities,
     pvs: bool,
-    mut obs: Option<&mut ObserveHook<'_>>,
+    obs: Option<&mut ObserveHook<'_>>,
 ) -> Result<Vec<FieldSpan>, String> {
+    on_packet_entities_with_end(schema, store, m, pvs, obs).map(|(spans, _)| spans)
+}
+
+/// Same decode as [`on_packet_entities`], also returning the end bit position
+/// of the entity-data stream (`end_ent_bits`) so callers can run the
+/// layout-only verification in the same pass.
+pub fn on_packet_entities_with_end(
+    schema: &Schema,
+    store: &mut EntityStore,
+    m: &crate::wire::CsvcMsgPacketEntities,
+    pvs: bool,
+    mut obs: Option<&mut ObserveHook<'_>>,
+) -> Result<(Vec<FieldSpan>, i64), String> {
     let data = m.entity_data.clone().unwrap_or_default();
     let entries = m.updated_entries.unwrap_or(0);
     let mut r = Reader::new(&data);
@@ -352,7 +365,7 @@ pub fn on_packet_entities(
             _ => return Err("bad entity command".into()),
         }
     }
-    Ok(spans)
+    Ok((spans, r.bit_pos()))
 }
 
 /// Result of a write-mode traced `on_packet_entities` decode.

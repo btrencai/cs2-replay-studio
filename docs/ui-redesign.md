@@ -99,3 +99,12 @@
 - **开发预览**：`npm run dev` 后访问 `http://127.0.0.1:1420/?preview=editor` 可加载不含真实回放的三栏编辑器；该入口仅在 development 生效。
 - **验证**：TypeScript、Vite production build、Bun 6 项测试（134 条断言）通过；实测亮/暗欢迎页、小窗口三栏、保存表单、撤销、收藏、配置库、印花搜索与弹窗焦点。
 - **截图**：`ui-refinement-welcome-light.png`、`ui-refinement-welcome-dark.png`、`ui-refinement-editor-compact.png` 均已裁去浏览器框架，仅保留应用内容。
+
+## 十一、round 6 · 本场装备皮肤
+
+- **数据来源**：导入回放时从每个玩家所持装备的 econ 属性读取本场实际皮肤——属性 6 涂装、7 模板、8 磨损，113–136 为 5 个印花槽（槽位 / 印花 id / 磨损 / 旋转）。`Player.skins[2|3][itemId] = WornSkin`，每边只含该阵营自有的装备。
+- **数据链路**：replay-core `WornSkin` / `attributes::worn_skin` → `observe::Inventory.skins` → `types::Player.skins` → codec serde → 前端 `WornSkin` / `wornSkin(player, side, key)`。
+- **UI**：涂装画廊标题下显示「本场皮肤 · 磨损 · 模板 · 印花数」，对应涂装卡片带「本场」标；右侧「本场装备」卡片显示并支持「套用本场皮肤」。侧栏装备行带「本场」标，默认筛选「本场自有」。
+- **T / CT 分开**：切换阵营时按 `player.skins[side]` 取对应阵营的皮肤；若当前选中的装备不属于该阵营，自动选中该阵营第一件自有装备。玩家选择列表按 T、CT 各自显示装备数与皮肤数，不跨阵营合计。
+- **截图**：`ui-worn-skins.png`（T 匪方）、`ui-worn-skins-ct.png`（CT 警方）。
+- **性能**：`docs/performance-report.md`（把重复的整包回读合并进同一次 walk：导入 44.9→15.4 s，导出 80.3→44.6 s）。

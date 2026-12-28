@@ -10,6 +10,23 @@ pub struct Player {
     pub id: String,
     pub name: String,
     pub own: BTreeMap<u8, Vec<u16>>,
+    /// team -> item id -> the skin this player's owned item wears in this match.
+    #[serde(default)]
+    pub skins: BTreeMap<u8, BTreeMap<u16, WornSkin>>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug, Default)]
+pub struct WornSkin {
+    pub kit: i32,
+    pub seed: f32,
+    pub wear: f32,
+    pub stickers: Vec<WornSticker>,
+}
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct WornSticker {
+    pub slot: u8,
+    pub id: u32,
+    pub wear: f32,
+    pub rotation: f32,
 }
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Info {
@@ -29,6 +46,38 @@ fn to_player(p: &replay_core::Player) -> Player {
         id: p.id.to_string(),
         name: p.name.clone(),
         own: p.own.clone(),
+        skins: p
+            .skins
+            .iter()
+            .map(|(team, items)| {
+                (
+                    *team,
+                    items
+                        .iter()
+                        .map(|(id, w)| {
+                            (
+                                *id,
+                                WornSkin {
+                                    kit: w.kit,
+                                    seed: w.seed,
+                                    wear: w.wear,
+                                    stickers: w
+                                        .stickers
+                                        .iter()
+                                        .map(|s| WornSticker {
+                                            slot: s.slot,
+                                            id: s.id,
+                                            wear: s.wear,
+                                            rotation: s.rotation,
+                                        })
+                                        .collect(),
+                                },
+                            )
+                        })
+                        .collect(),
+                )
+            })
+            .collect(),
     }
 }
 

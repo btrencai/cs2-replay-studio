@@ -18,6 +18,57 @@ use crate::wire::bits::Reader;
 use crate::wire::protobuf::get_pb;
 use crate::wire::CsvcMsgPacketEntities;
 
+/// Check the assertions due at the current packet count against a freshly
+/// decoded entity store (the body of `auditChanges`).
+pub fn audit_packet(
+    schema: &Schema,
+    store: &EntityStore,
+    packets: usize,
+    assertions: &[Assertion],
+    check_index: &mut usize,
+) -> Result<(), String> {
+    while *check_index < assertions.len() && assertions[*check_index].packet == packets {
+        let a = &assertions[*check_index];
+        *check_index += 1;
+        let e = store
+            .entities
+            .get(&a.ent)
+            .ok_or_else(|| format!("回读时缺少实体 {}", a.ent))?;
+        for (field, want) in &a.changes {
+            let got: i64 = match want {
+                SpecVal::F(_bits) => {
+                    // asBits(e.readProp(field)) — compare the float32 bit pattern
+                    match read_prop(schema, e, field) {
+                        Some(crate::entity::field_state::Slot::Value(
+                            crate::schema::decoder::Value::F32(f),
+                        )) => f.to_bits() as i64,
+                        _ => -999999,
+                    }
+                }
+                SpecVal::U(_) | SpecVal::S(_) | SpecVal::B(_) | SpecVal::Q(_) => {
+                    if field.ends_with(".m_Attributes") || field.ends_with(".m_Attributes") {
+                        // attribute list length: nvec(e, field)
+                        crate::entity::lookup::nvec(schema, e, field) as i64
+                    } else {
+                        num(schema, e, field)
+                    }
+                }
+            };
+            let want_v: i64 = match want {
+                SpecVal::F(b) => *b as i64,
+                SpecVal::U(v) | SpecVal::S(v) | SpecVal::B(v) | SpecVal::Q(v) => *v,
+            };
+            if got != want_v {
+                return Err(format!(
+                    "回读数值不同 {} {} ({} / {})",
+                    a.ent, field, got, want_v
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Read-back audit: re-walk the candidate; for each assertion (at the same
 /// `nPackets` counter as the write pass) compare the expected value.
 pub fn verify_assertions(out: &[u8], assertions: &[Assertion]) -> Result<(), String> {
@@ -114,48 +165,7 @@ pub fn verify_assertions(out: &[u8], assertions: &[Assertion]) -> Result<(), Str
                 let pvs = m.has_pvs_vis_bits_deprecated.unwrap_or(0) > 0;
                 let _spans = on_packet_entities(sc, &mut store, &m, pvs, None)?;
                 packets += 1;
-
-                while check_index < assertions.len() && assertions[check_index].packet == packets {
-                    let a = &assertions[check_index];
-                    check_index += 1;
-                    let e = store
-                        .entities
-                        .get(&a.ent)
-                        .ok_or_else(|| format!("回读时缺少实体 {}", a.ent))?;
-                    for (field, want) in &a.changes {
-                        let got: i64 = match want {
-                            SpecVal::F(_bits) => {
-                                // asBits(e.readProp(field)) — compare the float32 bit pattern
-                                match read_prop(sc, e, field) {
-                                    Some(crate::entity::field_state::Slot::Value(
-                                        crate::schema::decoder::Value::F32(f),
-                                    )) => f.to_bits() as i64,
-                                    _ => -999999,
-                                }
-                            }
-                            SpecVal::U(_) | SpecVal::S(_) | SpecVal::B(_) | SpecVal::Q(_) => {
-                                if field.ends_with(".m_Attributes")
-                                    || field.ends_with(".m_Attributes")
-                                {
-                                    // attribute list length: nvec(e, field)
-                                    crate::entity::lookup::nvec(sc, e, field) as i64
-                                } else {
-                                    num(sc, e, field)
-                                }
-                            }
-                        };
-                        let want_v: i64 = match want {
-                            SpecVal::F(b) => *b as i64,
-                            SpecVal::U(v) | SpecVal::S(v) | SpecVal::B(v) | SpecVal::Q(v) => *v,
-                        };
-                        if got != want_v {
-                            return Err(format!(
-                                "回读数值不同 {} {} ({} / {})",
-                                a.ent, field, got, want_v
-                            ));
-                        }
-                    }
-                }
+                audit_packet(sc, &store, packets, assertions, &mut check_index)?;
             }
         }
     }

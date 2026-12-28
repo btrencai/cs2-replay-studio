@@ -15,6 +15,7 @@ import {
   type Player,
   type Team,
   type Choice,
+  type WornSkin,
   sides,
   other,
   sideName,
@@ -23,6 +24,7 @@ import {
   equipped,
   skin,
   owned,
+  wornSkin,
   matches,
   isKnife,
   knives,
@@ -54,7 +56,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [query, find] = useState("");
   const [collapsed, toggle] = useState<string[]>([]);
-  const [filter, setFilter] = useState(0);
+  const [filter, setFilter] = useState(player ? 1 : 0);
   const [menu, open] = useState(false);
   const filters = ["全部装备", "本场自有", "参与换肤", "保留原样"];
   const list = groups.map(([group, ids]) => {
@@ -113,6 +115,7 @@ export function Sidebar({
             const p = equipped(team, key),
               g = guns[p.id],
               s = skin(p);
+            const w = wornSkin(player, side, key);
             return (
               <button
                 key={key}
@@ -128,6 +131,7 @@ export function Sidebar({
                       ? " · 本场自有"
                       : " · 本场未拥有"
                     : "")
+                  + (w ? ` · 本场皮肤 #${w.kit}` : "")
                 }
               >
                 <span className={"thumb " + shape(p.id)}>
@@ -137,6 +141,14 @@ export function Sidebar({
                   <strong>{s.group ?? g.name}</strong>
                   <small>{p.keep ? "保留原皮肤" : s.cn}</small>
                 </span>
+                {w && (
+                  <span
+                    className="worn-pill"
+                    title={`本场皮肤 #${w.kit} · 磨损 ${w.wear.toFixed(4)} · 模板 ${Math.round(w.seed)}`}
+                  >
+                    本场
+                  </span>
+                )}
                 {player && owned(player, side, key) && (
                   <span
                     className="owns"
@@ -244,10 +256,19 @@ type GalleryProps = {
   favorites: string[];
   star: (k: string) => void;
   has?: boolean;
+  worn?: WornSkin;
 };
-export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
+export function Gallery({
+  item,
+  update,
+  favorites,
+  star,
+  has,
+  worn,
+}: GalleryProps) {
   const g = guns[item.id],
     s = skin(item);
+  const wornDef = worn ? g.skins.find((x) => x.id === worn.kit) : undefined;
   const [expanded, expand] = useState(false);
   const [query, setQuery] = useState("");
   const [group, filter] = useState("");
@@ -265,6 +286,15 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
       <h1>
         {s.cn} <span>#{s.id}</span>
       </h1>
+      {worn && (
+        <p className="worn-line">
+          本场皮肤{"　"}
+          <strong>{wornDef ? wornDef.cn : "#" + worn.kit}</strong>
+          <span>磨损 {worn.wear.toFixed(4)}</span>
+          <span>模板 {Math.round(worn.seed)}</span>
+          {worn.stickers.length > 0 && <span>印花 {worn.stickers.length} 枚</span>}
+        </p>
+      )}
     </div>
   );
   const picture = (
@@ -326,12 +356,18 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
         {options.map((x) => {
           const active = x.id === s.id;
           const isStar = favorites.includes(key(x.id));
+          const isWorn = worn?.kit === x.id;
           return (
-            <div className={"tile " + (active ? "picked" : "")} key={x.id}>
+            <div
+              className={
+                "tile " + (active ? "picked " : "") + (isWorn ? "worn" : "")
+              }
+              key={x.id}
+            >
               <button
                 className="paint"
                 aria-pressed={active}
-                aria-label={`${x.cn}，编号 ${x.id}${active ? "，已选择" : ""}`}
+                aria-label={`${x.cn}，编号 ${x.id}${active ? "，已选择" : ""}${isWorn ? "，本场使用" : ""}`}
                 title={(x.group ? x.group + " · " : "") + x.en + " · #" + x.id}
                 onClick={() => update(selectKit(item, x))}
               >
@@ -340,6 +376,7 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
                 </span>
                 <span className="caption">
                   <strong>{x.cn}</strong>
+                  {isWorn && <em className="worn-tag">本场</em>}
                   <small>#{x.id}</small>
                 </span>
                 {active && (
@@ -401,9 +438,12 @@ type InspectorProps = {
   side: Side;
   update: (x: Choice) => void;
   copy: () => void;
+  worn?: WornSkin;
 };
-export function Inspector({ item, team, side, update, copy }: InspectorProps) {
+export function Inspector({ item, team, side, update, copy, worn }: InspectorProps) {
   const s = skin(item);
+  const g = guns[item.id];
+  const wornDef = worn ? g.skins.find((x) => x.id === worn.kit) : undefined;
   const change = (patch: Partial<Choice>) => update({ ...item, ...patch });
   const grade = wearClass(item.wear);
   const knife = isKnife(item.id);
@@ -429,6 +469,37 @@ export function Inspector({ item, team, side, update, copy }: InspectorProps) {
             重置
           </button>
         </div>
+        {worn && (
+          <section className="worn-card" aria-label="本场装备">
+            <div className="worn-head">
+              <span>本场装备</span>
+              {wornDef && (
+                <button
+                  type="button"
+                  className="text worn-apply"
+                  onClick={() =>
+                    change({
+                      kit: worn.kit,
+                      seed: Math.round(worn.seed),
+                      wear: worn.wear,
+                      stickers: worn.stickers,
+                      keep: false,
+                    })
+                  }
+                >
+                  套用本场皮肤
+                </button>
+              )}
+            </div>
+            <p className="worn-name">
+              {wornDef ? wornDef.cn : "#" + worn.kit} <span>#{worn.kit}</span>
+            </p>
+            <p className="worn-meta">
+              磨损 {worn.wear.toFixed(4)} · 模板 {Math.round(worn.seed)}
+              {worn.stickers.length > 0 && ` · 印花 ${worn.stickers.length} 枚`}
+            </p>
+          </section>
+        )}
         <div className="keep line">
           <label htmlFor="keep">保留原皮肤</label>
           <button

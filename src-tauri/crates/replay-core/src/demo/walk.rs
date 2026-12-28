@@ -7,8 +7,10 @@
 
 use std::collections::HashMap;
 
+use sha2::{Digest, Sha256};
+
 use super::frame::FrameKind;
-use crate::entity::state::{on_packet_entities, EntityStore, FieldSpan};
+use crate::entity::state::{on_packet_entities_with_end, EntityStore, FieldSpan};
 use crate::loadout::observe::ObserveState;
 use crate::schema::model::Schema;
 use crate::wire::protobuf::{get_pb, read_varint};
@@ -32,6 +34,10 @@ pub struct WalkStats {
     pub full_snapshots: usize,
     pub spans: usize,
     pub entities_seen: usize,
+    pub end_tick: i32,
+    pub full_packets: usize,
+    pub headers: usize,
+    pub digest: [u8; 32],
 }
 
 /// Parse a `CDemoStringTables` into the `instancebaseline` map (empty string keys skipped).
@@ -58,14 +64,14 @@ pub fn read_string_tables(data: &[u8], baselines: &mut HashMap<i32, Vec<u8>>) {
 /// Read-only full walk. Returns stats; errors are strings (first desync location).
 pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
     let mut obs: Option<ObserveState> = None;
-    walk_inner(data, &mut obs)
+    walk_inner(data, &mut obs, None)
 }
 
 /// Inspect walk (stage 4): full read-only walk that also collects the
 /// per-player "own" inventory and names (Go `Inspect`).
 pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
     let mut obs = Some(ObserveState::new());
-    let stats = walk_inner(data, &mut obs)?;
+    let stats = walk_inner(data, &mut obs, None)?;
     Ok((stats, obs.unwrap_or_default()))
 }
 
@@ -74,8 +80,27 @@ pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
 pub fn inspect_info(
     data: &[u8],
 ) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
-    use sha2::{Digest, Sha256};
     let (stats, obs) = inspect(data)?;
+    finish_info(data, stats, obs)
+}
+
+/// `inspect_info` plus the write read-back audit, all in one walk: the
+/// assertions are checked against the freshly decoded entity state at their
+/// packet counters (Go `auditChanges` was part of the same layout walk).
+pub fn inspect_info_audited(
+    data: &[u8],
+    assertions: &[crate::rewrite::apply::Assertion],
+) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
+    let mut obs = Some(ObserveState::new());
+    let stats = walk_inner(data, &mut obs, Some(assertions))?;
+    finish_info(data, stats, obs.unwrap_or_default())
+}
+
+fn finish_info(
+    data: &[u8],
+    stats: WalkStats,
+    obs: ObserveState,
+) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
     let key = format!("{:x}", Sha256::digest(data));
     let c = super::scan(data)?;
 
@@ -86,6 +111,7 @@ pub fn inspect_info(
             id: crate::types::SteamId(p.id as u64),
             name: p.name,
             own: p.own,
+            skins: p.skins,
         })
         .collect();
 
@@ -101,7 +127,11 @@ pub fn inspect_info(
     ))
 }
 
-fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, String> {
+fn walk_inner(
+    data: &[u8],
+    obs: &mut Option<ObserveState>,
+    audit: Option<&[crate::rewrite::apply::Assertion]>,
+) -> Result<WalkStats, String> {
     let frames = super::frame::read_frames(data)?;
     let mut stats = WalkStats {
         frames: frames.len(),
@@ -115,6 +145,9 @@ fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, 
     let mut schema: Option<Schema> = None;
     let mut store = EntityStore::new();
     let mut want_new = false; // Go: s.net == nil initially
+    let mut digest = Sha256::new();
+    let mut check_index = 0usize;
+    let assertions = audit.unwrap_or(&[]);
 
     let mut new_parser = |server: &Option<crate::wire::CsvcMsgServerInfo>,
                           send: &[u8],
@@ -141,6 +174,7 @@ fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, 
     };
 
     for fr in &frames {
+        stats.end_tick = fr.tick;
         match fr.kind {
             FrameKind::SendTables => {
                 if let Some(p) = get_pb(&fr.data, 1) {
@@ -180,6 +214,11 @@ fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, 
                     &mut new_parser,
                     obs,
                     false,
+                    fr.tick,
+                    (fr.cmd & 63) as i32,
+                    &mut digest,
+                    assertions,
+                    &mut check_index,
                 )?;
             }
         } else if fr.kind == FrameKind::FullSnapshot {
@@ -199,12 +238,25 @@ fn walk_inner(data: &[u8], obs: &mut Option<ObserveState>) -> Result<WalkStats, 
                         &mut new_parser,
                         obs,
                         true,
+                        fr.tick,
+                        13,
+                        &mut digest,
+                        assertions,
+                        &mut check_index,
                     )?;
                 }
             }
         }
     }
 
+    if check_index != assertions.len() {
+        return Err(format!(
+            "回读断言未全部消费 ({}/{})",
+            check_index,
+            assertions.len()
+        ));
+    }
+    stats.digest = digest.finalize().into();
     Ok(stats)
 }
 
@@ -222,6 +274,11 @@ fn walk_message_stream(
     new_parser: &mut NewParserFn<'_>,
     obs: &mut Option<ObserveState>,
     full_snapshot: bool,
+    tick: i32,
+    kind: i32,
+    digest: &mut Sha256,
+    assertions: &[crate::rewrite::apply::Assertion],
+    check_index: &mut usize,
 ) -> Result<(), String> {
     // Loop identical to Go stream.packet's message loop: ubitvar type, varuint size, bytes.
     use crate::wire::bits::Reader;
@@ -266,10 +323,24 @@ fn walk_message_stream(
                         let mut hook = |i: i32, created: bool, paths: &[Vec<i32>]| {
                             collected.push((i, created, paths.to_vec()));
                         };
-                        let spans: Vec<FieldSpan> =
-                            on_packet_entities(sc, store, &m, pvs, Some(&mut hook))?;
+                        let (spans, end_ent_bits): (Vec<FieldSpan>, i64) =
+                            on_packet_entities_with_end(sc, store, &m, pvs, Some(&mut hook))?;
                         stats.spans += spans.len();
+                        stats.entities_seen += m.updated_entries.unwrap_or(0) as usize;
                         check_spans(&m, &spans)?;
+                        let chk = crate::verify::layout::verify_layout(
+                            &m,
+                            &spans,
+                            sc.class_id_size,
+                            tick,
+                            kind,
+                            end_ent_bits,
+                        )?;
+                        stats.headers += chk.headers;
+                        if full_snapshot {
+                            stats.full_packets += 1;
+                        }
+                        digest.update(&chk.digest_bytes);
                     }
                     if let Some(ob) = obs.as_mut() {
                         ob.packets = stats.entity_packets;
@@ -291,6 +362,13 @@ fn walk_message_stream(
                             }
                         }
                     }
+                    crate::verify::changes::audit_packet(
+                        sc,
+                        store,
+                        stats.entity_packets,
+                        assertions,
+                        check_index,
+                    )?;
                 }
             }
             _ => {}

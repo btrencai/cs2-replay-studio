@@ -35,7 +35,7 @@ impl ReplaySession {
             percent: 0,
         });
 
-        let (info, _stats, _obs) = crate::demo::inspect_info(&source)
+        let (info, stats, _obs) = crate::demo::inspect_info(&source)
             .map_err(|e| ReplayError::new(Stage::Container, e))?;
         if info.players.is_empty() {
             return Err(ReplayError::new(
@@ -43,8 +43,7 @@ impl ReplaySession {
                 "没有找到可识别的真人玩家，请使用完整的 CS2 比赛回放。",
             ));
         }
-        let v = crate::verify::run::verify_demo(&source)
-            .map_err(|e| ReplayError::new(Stage::Verify, e))?;
+        let shape = crate::verify::run::shape_from_stats(&stats);
         progress(Progress {
             label: "识别",
             percent: 100,
@@ -52,7 +51,7 @@ impl ReplaySession {
         Ok(Self {
             source,
             info,
-            shape: v.shape,
+            shape,
         })
     }
 
@@ -96,9 +95,10 @@ impl ReplaySession {
             label: "回读",
             percent: 0,
         });
-        // Verify: the candidate must re-open and report the same map/patch/players.
-        let (info2, _s, _o) =
-            crate::demo::inspect_info(&r.out).map_err(|e| ReplayError::new(Stage::Verify, e))?;
+        // Verify in one walk: re-open the candidate, compare its layout shape,
+        // and read back every written value (Go `auditChanges` in the same pass).
+        let (info2, stats2, _o) = crate::demo::inspect_info_audited(&r.out, &r.assertions)
+            .map_err(|e| ReplayError::new(Stage::Verify, e))?;
         if info2.map != self.info.map
             || info2.patch != self.info.patch
             || info2.players.len() != self.info.players.len()
@@ -108,18 +108,14 @@ impl ReplaySession {
                 "回放结构、实体顺序或涂装回读校验未通过。",
             ));
         }
-        // Independent layout verification (Go `verifyLayout` + shape compare).
-        let v = crate::verify::run::verify_demo(&r.out)
-            .map_err(|e| ReplayError::new(Stage::Verify, e))?;
-        if v.shape != self.shape {
+        // The inspect walk also runs the Go `verifyLayout` pass per entity
+        // packet and accumulates the same structural digest.
+        if crate::verify::run::shape_from_stats(&stats2) != self.shape {
             return Err(ReplayError::new(
                 Stage::Verify,
                 "回放结构、实体顺序或涂装回读校验未通过。",
             ));
         }
-        // Read-back audit: re-decode the candidate and compare every written value.
-        crate::verify::changes::verify_assertions(&r.out, &r.assertions)
-            .map_err(|e| ReplayError::new(Stage::Verify, e))?;
         progress(Progress {
             label: "保存",
             percent: 100,

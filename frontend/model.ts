@@ -28,6 +28,12 @@ export type Sticker = {
   wear: number;
   rotation: number;
 };
+export type WornSkin = {
+  kit: number;
+  seed: number;
+  wear: number;
+  stickers: Sticker[];
+};
 export type Choice = {
   id: number;
   kit: number;
@@ -52,6 +58,7 @@ export type Player = {
   name: string;
   id: string;
   own: Partial<Record<Side, number[]>>;
+  skins?: Partial<Record<Side, Record<string, WornSkin>>>;
 };
 export type Match = {
   file: string;
@@ -85,6 +92,30 @@ export const owned = (p: Player | undefined, s: Side, id: number) =>
   (p?.own[s] ?? []).some((v) =>
     id === 42 ? v === 42 || v === 59 || isKnife(v) : v === id,
   );
+export const wornSkin = (
+  p: Player | undefined,
+  s: Side,
+  id: number,
+): WornSkin | undefined => {
+  const all = p?.skins?.[s];
+  if (!all) return undefined;
+  if (id === 42) {
+    const k = Object.keys(all).find((v) => isKnife(Number(v)));
+    return k ? all[k] : undefined;
+  }
+  return all[id];
+};
+export const firstOwned = (
+  p: Player | undefined,
+  s: Side,
+): number | undefined => {
+  for (const [, ids] of groups) {
+    for (const id of ids) {
+      if (owned(p, s, id)) return id;
+    }
+  }
+  return undefined;
+};
 export const clamp = (x: number, min: number, max: number) =>
   Math.max(min, Math.min(x, max));
 export const wearLabels = [

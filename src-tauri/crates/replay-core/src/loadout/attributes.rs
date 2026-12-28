@@ -1,10 +1,12 @@
 //! Econ attribute decoding/decorating, ported from Go `attributes.go`.
 
+use std::collections::BTreeMap;
+
 use crate::entity::lookup::{num, read_f32};
 use crate::entity::state::Entity;
 use crate::rewrite::delta::{ch_fl, ch_flag, ch_sint, ch_uint, Changes};
 use crate::schema::model::Schema;
-use crate::types::StickerPolicy;
+use crate::types::{Sticker, StickerPolicy, WornSkin};
 
 /// Go `itemAttribute`.
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +59,56 @@ pub fn read_attributes(schema: &Schema, e: &Entity, path: &str) -> Vec<ItemAttri
 /// Go `stickerAttribute(id)`.
 pub fn sticker_attribute(id: i32) -> bool {
     (113..=136).contains(&id) || (278..=295).contains(&id)
+}
+
+/// Read the current skin from an item's econ attribute list.
+///
+/// Attribute 6 = paint kit, 7 = pattern seed, 8 = wear. Sticker slot `s`
+/// occupies attributes `113 + s*4` (id as a float32 bit pattern), `+1` wear,
+/// `+3` rotation. Returns `None` when the list carries no skin data (e.g. a
+/// default knife with no attributes).
+pub fn worn_skin(attrs: &[ItemAttribute]) -> Option<WornSkin> {
+    let mut kit = None;
+    let mut seed = None;
+    let mut wear = None;
+    let mut stickers: BTreeMap<u8, Sticker> = BTreeMap::new();
+
+    for a in attrs {
+        match a.id {
+            6 => kit = Some(a.raw as i32),
+            7 => seed = Some(a.raw),
+            8 => wear = Some(a.raw),
+            113..=136 => {
+                let rel = (a.id - 113) as u32;
+                let slot = (rel / 4) as u8;
+                if slot < 5 {
+                    let st = stickers.entry(slot).or_insert(Sticker {
+                        slot,
+                        id: 0,
+                        wear: 0.0,
+                        rotation: 0.0,
+                    });
+                    match rel % 4 {
+                        0 => st.id = a.raw.to_bits(),
+                        1 => st.wear = a.raw,
+                        3 => st.rotation = a.raw,
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if kit.is_none() && wear.is_none() && stickers.is_empty() {
+        return None;
+    }
+    Some(WornSkin {
+        kit: kit.unwrap_or(0),
+        seed: seed.unwrap_or(0.0),
+        wear: wear.unwrap_or(0.0),
+        stickers: stickers.into_values().filter(|s| s.id > 0).collect(),
+    })
 }
 
 /// The values a `Selection` carries for the attribute rewrite.
@@ -124,5 +176,42 @@ pub fn attributes(
         ch_fl(c, &format!("{pre}m_flInitialValue"), a.initial);
         ch_sint(c, &format!("{pre}m_nRefundableCurrency"), a.refund as i64);
         ch_flag(c, &format!("{pre}m_bSetBonus"), a.bonus as i64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worn_skin_reads_kit_seed_wear_and_stickers() {
+        let attrs = vec![
+            uniform_attribute(6, 799.0),
+            uniform_attribute(7, 818.98553),
+            uniform_attribute(8, 0.0008994148),
+            uniform_attribute(113, f32::from_bits(5172)),
+            uniform_attribute(114, 0.12),
+            uniform_attribute(116, 30.0),
+            uniform_attribute(117, f32::from_bits(5157)),
+            uniform_attribute(120, 90.0),
+        ];
+        let w = worn_skin(&attrs).expect("skin");
+        assert_eq!(w.kit, 799);
+        assert!((w.seed - 818.98553).abs() < 0.01);
+        assert!((w.wear - 0.0008994148).abs() < 1e-8);
+        assert_eq!(w.stickers.len(), 2);
+        assert_eq!(w.stickers[0].slot, 0);
+        assert_eq!(w.stickers[0].id, 5172);
+        assert!((w.stickers[0].wear - 0.12).abs() < 1e-6);
+        assert_eq!(w.stickers[0].rotation, 30.0);
+        assert_eq!(w.stickers[1].slot, 1);
+        assert_eq!(w.stickers[1].id, 5157);
+        assert_eq!(w.stickers[1].rotation, 90.0);
+    }
+
+    #[test]
+    fn worn_skin_returns_none_without_skin_attributes() {
+        assert!(worn_skin(&[]).is_none());
+        assert!(worn_skin(&[uniform_attribute(1, 1.0)]).is_none());
     }
 }

@@ -28,6 +28,21 @@ pub struct VerifyResult {
     pub digests: Vec<Vec<u8>>,
 }
 
+/// Build the same `DemoShape` that `verify_demo` produces from the stats of a
+/// single fused inspect walk (which runs verify_layout per entity packet).
+pub fn shape_from_stats(s: &crate::demo::walk::WalkStats) -> DemoShape {
+    DemoShape {
+        end_tick: s.end_tick,
+        frames: s.frames,
+        full: s.full_packets,
+        entities: s.entities_seen,
+        packets: s.entity_packets,
+        lengths: s.spans,
+        headers: s.headers,
+        digest: s.digest,
+    }
+}
+
 /// Re-walk the demo, verifying each entity packet's layout-only traversal.
 pub fn verify_demo(data: &[u8]) -> Result<VerifyResult, String> {
     let frames = read_frames(data)?;

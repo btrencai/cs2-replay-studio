@@ -29,6 +29,8 @@ import {
   put,
   equipped,
   owned,
+  firstOwned,
+  wornSkin,
   other,
   sideName,
   type Settings,
@@ -142,6 +144,12 @@ function App() {
   const player = match?.info.players.find(
     (p) => p.id === state.preferredPlayer,
   );
+  const worn = wornSkin(player, side, key);
+  useEffect(() => {
+    if (!player || owned(player, side, key)) return;
+    const next = firstOwned(player, side);
+    if (next !== undefined) select(next);
+  }, [match, player, side]);
   const update = (patch: Partial<Settings>) =>
     replace((s) => ({ ...s, ...patch }));
   const close = () => show(null);
@@ -171,6 +179,10 @@ function App() {
     invoke("open_folder", { configs }).catch(fail);
   function choose(p: Player) {
     update({ preferredPlayer: p.id });
+    if (!owned(p, side, key)) {
+      const next = firstOwned(p, side);
+      if (next !== undefined) select(next);
+    }
     close();
   }
   async function open(path: string | null = null) {
@@ -244,6 +256,47 @@ function App() {
                 own: {
                   2: [7, 42, 5030, 4, 17],
                   3: [60, 42, 5030, 1, 34],
+                },
+                skins: {
+                  2: {
+                    7: {
+                      kit: 639,
+                      seed: 384.39078,
+                      wear: 0.19970278,
+                      stickers: [
+                        { slot: 0, id: 4685, wear: 0, rotation: 0 },
+                        { slot: 1, id: 4685, wear: 0, rotation: 0 },
+                      ],
+                    },
+                    4: {
+                      kit: 1450,
+                      seed: 801.691,
+                      wear: 0.32555208,
+                      stickers: [],
+                    },
+                    5030: {
+                      kit: 10075,
+                      seed: 519,
+                      wear: 0.17338923,
+                      stickers: [],
+                    },
+                  },
+                  3: {
+                    60: {
+                      kit: 1166,
+                      seed: 419,
+                      wear: 0.02,
+                      stickers: [],
+                    },
+                    1: { kit: 962, seed: 344, wear: 0.01, stickers: [] },
+                    34: { kit: 1134, seed: 107, wear: 0.01, stickers: [] },
+                    5030: {
+                      kit: 10075,
+                      seed: 519,
+                      wear: 0.17338923,
+                      stickers: [],
+                    },
+                  },
                 },
               },
             ],
@@ -523,7 +576,13 @@ function App() {
             id={key}
             side={side}
             player={player}
-            selectSide={(side) => update({ side })}
+            selectSide={(s) => {
+              update({ side: s });
+              if (player && !owned(player, s, key)) {
+                const next = firstOwned(player, s);
+                if (next !== undefined) select(next);
+              }
+            }}
             select={select}
           />
           <Gallery
@@ -532,6 +591,7 @@ function App() {
             update={modify}
             favorites={favorites}
             has={player ? owned(player, side, key) : undefined}
+            worn={worn}
             star={(k) =>
               update({
                 favorites: favorites.includes(k)
@@ -546,6 +606,7 @@ function App() {
             team={team}
             side={side}
             update={modify}
+            worn={worn}
             copy={() => {
               change(put(draft, other(side), item));
               notify("当前装备已复制到" + sideName(other(side)));

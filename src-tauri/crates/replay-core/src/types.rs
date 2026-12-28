@@ -22,17 +22,29 @@ impl fmt::Display for SteamId {
     }
 }
 
+/// The skin currently worn by an owned item in this match, read from its
+/// econ attributes: paint kit, pattern seed, wear and stickers.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WornSkin {
+    pub kit: i32,
+    pub seed: f32,
+    pub wear: f32,
+    pub stickers: Vec<Sticker>,
+}
+
 /// A player found in the replay, with the per-team list of item ids they owned.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Player {
     pub id: SteamId,
     pub name: String,
     /// team (2 = T, 3 = CT) -> ordered list of item ids (weapon/knife/glove slots).
     pub own: BTreeMap<u8, Vec<u16>>,
+    /// team -> item id -> the skin this player's owned item wears in this match.
+    pub skins: BTreeMap<u8, BTreeMap<u16, WornSkin>>,
 }
 
 /// Replay summary returned by `ReplaySession::info`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ReplayInfo {
     /// SHA-256 hex of the source demo bytes.
     pub key: String,

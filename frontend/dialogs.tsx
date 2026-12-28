@@ -38,6 +38,8 @@ export function Players({
   const options = match.info.players.filter((p) =>
     matches(p.name + " " + p.id, q),
   );
+  const skinCount = (p: Player, side: 2 | 3) =>
+    Object.keys(p.skins?.[side] ?? {}).length;
   return (
     <Modal title="选择玩家" close={close} styleName="players">
       <p className="file-name" title={match.file}>
@@ -59,15 +61,19 @@ export function Players({
             </span>
             <span className="push team-label">
               <b> T </b>
-              {p.own[2]?.length ?? 0}　<b> CT </b>
+              {p.own[2]?.length ?? 0}
+              <em className="skin-count">皮肤 {skinCount(p, 2)}</em>　<b> CT </b>
               {p.own[3]?.length ?? 0}
+              <em className="skin-count">皮肤 {skinCount(p, 3)}</em>
             </span>
             {p.id === selected?.id ? <Check /> : <ChevronsRight />}
           </button>
         ))}
         {!options.length && <p className="empty">没有匹配的玩家</p>}
       </div>
-      <p className="hint">数字为本场两个阵营各自拥有的装备种类，含刀和手套。</p>
+      <p className="hint">
+        T、CT 各自列为本场该阵营拥有的装备种类（含刀和手套）与读取到的该阵营皮肤数。
+      </p>
     </Modal>
   );
 }
