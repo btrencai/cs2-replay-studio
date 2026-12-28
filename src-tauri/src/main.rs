@@ -113,8 +113,7 @@ async fn import_match(
         let mut guard = backend.try_lock().map_err(|_| "回放处理中，请稍候。")?;
         let _ = app.emit("stage", json!({"label":"读取回放文件","progress":2}));
         let input = files::input(&p)?;
-        let helper = codec::unpack(&app.path().app_cache_dir().map_err(text)?.join("codec"))?;
-        let session = Session::open(&helper, input, filename, |n| {
+        let session = Session::open(input, filename, |n| {
             let _ = app.emit(
                 "stage",
                 json!({"label":"识别阵营、玩家与装备","progress":5+n*93/101}),

@@ -1,6 +1,5 @@
 use crate::{codec::Player, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::LazyLock,
@@ -60,7 +59,7 @@ pub fn knife(id: u16) -> bool {
     (500..530).contains(&id)
 }
 impl Plan {
-    pub fn prepare(&self, player: &Player) -> Result<Vec<Value>> {
+    pub fn prepare(&self, player: &Player) -> Result<Vec<replay_core::Edit>> {
         if self.version != 3 || self.teams.len() != 2 {
             return Err("请选择包含双方装备的配置。".into());
         }
@@ -114,17 +113,39 @@ impl Plan {
                     }
                     (0, 0)
                 };
-                edits.push(
-                    json!({
-                        "Team":side, "Item":item, "Kit":p.kit, "Seed":p.seed, "Wear":p.wear,
-                        "Model":model, "Resource":resource, "Subclass":subclass, "Body":s.body,
-                        "Stickers":p.stickers
-                    }),
-                );
+                edits.push(replay_core::Edit {
+                    team: side,
+                    item,
+                    selection: replay_core::Selection {
+                        kit: p.kit as i32,
+                        seed: p.seed,
+                        wear: p.wear as f32,
+                        body: s.body,
+                        model: model as i32,
+                        resource,
+                        subclass,
+                        stickers: match &p.stickers {
+                            None => replay_core::StickerPolicy::Keep,
+                            Some(list) if list.is_empty() => replay_core::StickerPolicy::Clear,
+                            Some(list) => replay_core::StickerPolicy::Replace(
+                                list.iter()
+                                    .map(|x| replay_core::Sticker {
+                                        slot: x.slot,
+                                        id: x.id,
+                                        wear: x.wear as f32,
+                                        rotation: x.rotation as f32,
+                                    })
+                                    .collect(),
+                            ),
+                        },
+                    },
+                });
             }
         }
         if edits.is_empty() {
-            return Err("所选玩家没有符合条件的自有装备。可以切换阵营或取消「保留原皮肤」。".into());
+            return Err(
+                "所选玩家没有符合条件的自有装备。可以切换阵营或取消「保留原皮肤」。".into(),
+            );
         }
         Ok(edits)
     }

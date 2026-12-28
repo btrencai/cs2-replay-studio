@@ -26,19 +26,27 @@ fn plan_uses_actual_side_and_original_inventory() {
             .unwrap();
     let edits = sample().prepare(&player).unwrap();
     assert_eq!(edits.len(), 4);
-    let gun = edits.iter().find(|v| v["Item"] == 7).unwrap();
-    assert_eq!(gun["Team"], 2);
-    assert_eq!(gun["Stickers"][0]["slot"], 4);
-    let knife = edits
-        .iter()
-        .find(|v| v["Team"] == 2 && v["Item"] == 42)
-        .unwrap();
-    assert_eq!(knife["Model"], 507);
-    assert_eq!(knife["Resource"], 1494623824775979189u64);
-    assert!(edits.iter().any(|v| v["Team"] == 3 && v["Model"] == 515));
+    let gun = edits.iter().find(|v| v.item == 7).unwrap();
+    assert_eq!(gun.team, 2);
+    assert_eq!(gun.selection.kit, 707);
+    match &gun.selection.stickers {
+        replay_core::StickerPolicy::Replace(v) => {
+            assert_eq!(v[0].slot, 4);
+            assert_eq!(v[0].id, 4963);
+        }
+        _ => panic!("expected Replace"),
+    }
+    let knife = edits.iter().find(|v| v.team == 2 && v.item == 42).unwrap();
+    assert_eq!(knife.selection.model, 507);
+    assert_eq!(knife.selection.resource, 1494623824775979189u64);
     assert!(edits
         .iter()
-        .any(|v| v["Model"] == 5030 && v["Item"] == 5030));
+        .any(|v| v.team == 3 && v.selection.model == 515));
+    assert!(edits
+        .iter()
+        .any(|v| v.selection.model == 5030 && v.item == 5030));
+    // a null sticker list is Keep
+    assert_eq!(knife.selection.stickers, replay_core::StickerPolicy::Keep);
 }
 
 #[test]
@@ -116,8 +124,7 @@ fn raw_bzip_and_zip_use_the_same_data() {
 fn real_replay_round_trip() {
     let source = std::env::var("REPLAY_STUDIO_DEMO").unwrap();
     let data = files::input(Path::new(&source)).unwrap();
-    let helper = Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries/source2.exe");
-    let mut session = Session::open(&helper, data, "round-trip.dem".into(), |_| {}).unwrap();
+    let session = Session::open(data, "round-trip.dem".into(), |_| {}).unwrap();
     let actor = session
         .info
         .players
@@ -127,7 +134,7 @@ fn real_replay_round_trip() {
         .clone();
     let plan = sample().prepare(&actor).unwrap();
     let out = session.render(&actor.id, plan, |_| {}).unwrap();
-    let another = Session::open(&helper, out, "modified.dem".into(), |_| {}).unwrap();
+    let another = Session::open(out, "modified.dem".into(), |_| {}).unwrap();
     assert_eq!(session.info.players.len(), another.info.players.len());
     assert_eq!(session.info.patch, another.info.patch);
     assert_eq!(session.info.map, another.info.map);
