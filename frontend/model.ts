@@ -70,6 +70,10 @@ export const guns: Record<number, Gun> = Object.fromEntries(
   catalog.map((g) => [g.id, g]),
 );
 export const isKnife = (id: number) => id >= 500 && id < 530;
+const CT_ONLY = new Set([3, 8, 16, 27, 32, 34, 38, 60, 61]);
+const T_ONLY = new Set([4, 7, 10, 11, 13, 17, 29, 30, 39]);
+export const sideAvailable = (s: Side, id: number) =>
+  id === 42 || id === 5030 || (s === 2 ? !CT_ONLY.has(id) : !T_ONLY.has(id));
 export const knives = catalog.filter((g) => isKnife(g.id));
 export const groups: [string, number[]][] = [
   ["步枪", [7, 60, 16, 13, 9, 40]],

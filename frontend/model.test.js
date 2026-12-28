@@ -14,6 +14,7 @@ import {
   initial,
   wearClass,
   wornSkin,
+  sideAvailable,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = [
@@ -87,4 +88,13 @@ test("worn skins are looked up per side, never summed across sides", () => {
   expect(wornSkin(p, 2, 9)).toBeUndefined();
   expect(wornSkin(p, 2, 42)?.kit).toBe(1110);
   expect(wornSkin(p, 3, 42)).toBeUndefined();
+});
+test("side weapon pool: T keeps Galil, CT keeps M4 and never sees AK", () => {
+  expect(sideAvailable(2, 13)).toBe(true);
+  expect(sideAvailable(2, 7)).toBe(true);
+  expect(sideAvailable(2, 16)).toBe(false);
+  expect(sideAvailable(3, 16)).toBe(true);
+  expect(sideAvailable(3, 60)).toBe(true);
+  expect(sideAvailable(3, 7)).toBe(false);
+  expect(sideAvailable(3, 13)).toBe(false);
 });

@@ -31,10 +31,6 @@ import {
   owned,
   firstOwned,
   wornSkin,
-  guns,
-  selectKit,
-  clamp,
-  isKnife,
   other,
   sideName,
   type Settings,
@@ -42,9 +38,8 @@ import {
   type Player,
   type Plan,
   type Choice,
-  type Side,
 } from "./model";
-import { LoadoutBoard, SkinPicker } from "./simple";
+import { Gallery, Inspector, Sidebar } from "./editor";
 import { Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
@@ -132,7 +127,6 @@ function App() {
   const [status, setStatus] = useState("读取配置中…");
   const [icons, setIcons] = useState(0);
   const [key, select] = useState(7);
-  const [picking, setPicking] = useState(false);
   const [panel, show] = useState<Panel>(null);
   const [match, setMatch] = useState<Match>();
   const [progress, stage] = useState<Progress | null>(null);
@@ -177,28 +171,6 @@ function App() {
   function modify(x: Choice) {
     change(put(draft, side, x));
   }
-  function pickLoadout(s: Side, slot: number) {
-    update({ side: s });
-    select(slot);
-    setPicking(true);
-    const t = draft.teams[s];
-    const actualKnife = (player?.own?.[s] ?? []).find((v) => isKnife(v));
-    const cur = slot === 42 ? t.picks[actualKnife ?? t.knife] : t.picks[slot];
-    const w = wornSkin(player, s, slot);
-    if (cur && w) {
-      const def = guns[cur.id]?.skins.find((x) => x.id === w.kit);
-      if (def) {
-        change(
-          put(draft, s, {
-            ...selectKit(cur, def),
-            seed: Math.round(w.seed),
-            wear: clamp(w.wear, def.min, def.max),
-            stickers: w.stickers,
-          }),
-        );
-      }
-    }
-  }
   function result(x: Exported) {
     setExported(x);
     show("result");
@@ -211,7 +183,6 @@ function App() {
       const next = firstOwned(p, side);
       if (next !== undefined) select(next);
     }
-    setPicking(false);
     close();
   }
   async function open(path: string | null = null) {
@@ -226,12 +197,12 @@ function App() {
       const data = await invoke<Match | null>("import_match", { path });
       if (!data) return;
       setMatch(data);
-      setPicking(false);
       if (!data.info.players.length) throw Error("这份回放没有可选择的玩家。");
       replace((s) => {
         const p = data.info.players.find((p) => p.id === s.preferredPlayer);
         return { ...s, preferredPlayer: p?.id ?? data.info.players[0].id };
       });
+      show("players");
     } catch (e) {
       fail(e);
     } finally {
@@ -355,13 +326,6 @@ function App() {
       for (const l of listeners) l.then((fn) => fn()).catch(() => {});
     };
   }, []);
-  useEffect(() => {
-    if (native || !match || !player) return;
-    const pick = new URLSearchParams(location.search).get("pick");
-    if (!pick) return;
-    const [ps, pk] = pick.split("-").map(Number);
-    if ((ps === 2 || ps === 3) && Number.isInteger(pk)) pickLoadout(ps, pk);
-  }, [match]);
   useEffect(() => {
     if (!ready || !safe) return;
     const seq = ++lastSave.current;
@@ -541,18 +505,103 @@ function App() {
         <WindowControls />
       </header>
       {match ? (
-        picking && player ? (
-          <SkinPicker
-            key={side + "-" + key}
+        <div className="panes">
+          <nav className="rail" aria-label="快捷操作">
+            <button
+              className="rail-btn"
+              title="导入回放 (Ctrl + O)"
+              aria-label="导入回放"
+              onClick={() => open()}
+            >
+              <Folder />
+            </button>
+            <button
+              className="rail-btn"
+              title="配置库"
+              aria-label="配置库"
+              onClick={() => show("library")}
+            >
+              <Layers />
+            </button>
+            <button
+              className="rail-btn"
+              title="保存配置 (Ctrl + S)"
+              aria-label="保存配置"
+              onClick={() => show("save")}
+            >
+              <Save />
+            </button>
+            <span className="rail-space" />
+            <button
+              className="rail-btn"
+              title="撤销 (Ctrl + Z)"
+              aria-label="撤销"
+              disabled={!history.current.length}
+              onClick={undo}
+            >
+              <Undo2 />
+            </button>
+            <button
+              className="rail-btn"
+              title={theme === "dark" ? "切换亮色" : "切换暗色"}
+              aria-label="切换主题"
+              onClick={() =>
+                update({ theme: theme === "dark" ? "light" : "dark" })
+              }
+            >
+              {theme === "dark" ? <Sun /> : <Moon />}
+            </button>
+            <button
+              className="rail-btn"
+              title="打开回放目录"
+              aria-label="打开回放目录"
+              onClick={() => folder(false)}
+            >
+              <FolderOpen />
+            </button>
+          </nav>
+          <Sidebar
+            team={team}
+            id={key}
             side={side}
+            player={player}
+            selectSide={(s) => {
+              update({ side: s });
+              if (player && !owned(player, s, key)) {
+                const next = firstOwned(player, s);
+                if (next !== undefined) select(next);
+              }
+            }}
+            select={select}
+          />
+          <Gallery
+            key={item.id}
             item={item}
             update={modify}
-            back={() => setPicking(false)}
+            favorites={favorites}
+            has={player ? owned(player, side, key) : undefined}
             worn={worn}
+            star={(k) =>
+              update({
+                favorites: favorites.includes(k)
+                  ? favorites.filter((x) => x !== k)
+                  : [...favorites, k],
+              })
+            }
           />
-        ) : player ? (
-          <LoadoutBoard player={player} onPick={pickLoadout} />
-        ) : null
+          <Inspector
+            key={item.id + "-" + side}
+            item={item}
+            team={team}
+            side={side}
+            update={modify}
+            worn={worn}
+            copy={() => {
+              change(put(draft, other(side), item));
+              notify("当前装备已复制到" + sideName(other(side)));
+            }}
+          />
+        </div>
       ) : (
         <Welcome onOpen={() => open()} />
       )}

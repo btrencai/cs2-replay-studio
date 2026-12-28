@@ -25,6 +25,7 @@ import {
   skin,
   owned,
   wornSkin,
+  sideAvailable,
   matches,
   isKnife,
   knives,
@@ -56,7 +57,7 @@ export function Sidebar({
 }: SidebarProps) {
   const [query, find] = useState("");
   const [collapsed, toggle] = useState<string[]>([]);
-  const [filter, setFilter] = useState(player ? 1 : 0);
+  const [filter, setFilter] = useState(0);
   const [menu, open] = useState(false);
   const filters = ["全部装备", "本场自有", "参与换肤", "保留原样"];
   const list = groups.map(([group, ids]) => {
@@ -65,6 +66,7 @@ export function Sidebar({
         g = guns[p.id],
         s = skin(p);
       if (
+        (filter === 0 && !sideAvailable(side, key)) ||
         (filter === 1 && !owned(player, side, key)) ||
         (filter === 2 && p.keep) ||
         (filter === 3 && !p.keep)

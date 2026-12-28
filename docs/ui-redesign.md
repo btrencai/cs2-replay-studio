@@ -104,16 +104,15 @@
 
 - **数据来源**：导入回放时从每个玩家所持装备的 econ 属性读取本场实际皮肤——属性 6 涂装、7 模板、8 磨损，113–136 为 5 个印花槽（槽位 / 印花 id / 磨损 / 旋转）。`Player.skins[2|3][itemId] = WornSkin`，每边只含该阵营自有的装备。
 - **数据链路**：replay-core `WornSkin` / `attributes::worn_skin` → `observe::Inventory.skins` → `types::Player.skins` → codec serde → 前端 `WornSkin` / `wornSkin(player, side, key)`。
-- **UI**：涂装画廊标题下显示「本场皮肤 · 磨损 · 模板 · 印花数」，对应涂装卡片带「本场」标；右侧「本场装备」卡片显示并支持「套用本场皮肤」。侧栏装备行带「本场」标，默认筛选「本场自有」。
+- **UI**：涂装画廊标题下显示「本场皮肤 · 磨损 · 模板 · 印花数」，对应涂装卡片带「本场」标；右侧「本场装备」卡片显示并支持「套用本场皮肤」。侧栏装备行带「本场」标，默认筛选「全部装备」（按阵营武器池）。
 - **T / CT 分开**：切换阵营时按 `player.skins[side]` 取对应阵营的皮肤；若当前选中的装备不属于该阵营，自动选中该阵营第一件自有装备。玩家选择列表按 T、CT 各自显示装备数与皮肤数，不跨阵营合计。
 - **M4A4 修复**：`CWeaponM4A1` 的 `m_OriginalOwnerXuidHigh` 为 -1，且前几条 `m_iAttributeDefinitionIndex` 为空——旧判定把 M4A4 当作非自有、并读不到皮肤。新增 `original_matches` 的低 32 位回退与缺失属性 id 顺序恢复后，renca1 的 CT M4A4（kit 1266 / seed 272.55 / wear 0.1292）可显示也可修改。示例 demo 现读到 10 名玩家共 57 条本场皮肤。
 - **截图**：`ui-worn-skins.png`（T 匪方）、`ui-worn-skins-ct.png`（CT 警方）。
 - **性能**：`docs/performance-report.md`（把重复的整包回读合并进同一次 walk：导入 44.9→15.4 s，导出 80.3→44.6 s）。
 
-## 十二、round 7 · 简化交互：只看本场装备，点一把改一把
+## 十二、round 7 · 保持原三栏布局 + 按阵营武器池
 
-- **导入后直接看本场**：不再先弹玩家选择弹窗，也不显示全量装备库/搜索/筛选/三栏编辑器；直接显示当前玩家（默认首个，顶部可换）的「本场装备」总览。
-- **T / CT 并排**：匪方、警方两栏同时列出该玩家自己在这场的配枪（如 CT 的 M4A4、USP-S；T 的 AK-47、格洛克），每行显示本场实际皮肤名、磨损、模板、印花数；没有皮肤数据的显示原皮。
-- **简化改皮肤**：点任意一行进入该武器的皮肤页——顶部显示“本场原皮肤”且当前皮肤自动选中（`pickLoadout` 预填实际 worn skin），点一个皮肤卡片即替换，`返回本场装备`回到总览；没有搜索、收藏、筛选、磨损/模板/印花设置面板。
-- **实现**：`frontend/simple.tsx` 的 `LoadoutBoard` / `SkinPicker`；`frontend/main.tsx` 用 `picking` 切换两步；`frontend/simple.test.js` 验证两栏只列各阵营自有装备。
-- **截图**：`ui-loadout-board.png`（T/CT 并排总览）、`ui-loadout-picker.png`（CT M4A4 的简化皮肤页）。
+- 撤销上一轮的「本场装备」独立总览页，恢复原来的三栏编辑器布局。
+- 侧栏默认筛选恢复为「全部装备」，但按阵营可用武器池过滤：T 匪方显示 AK-47、加利尔 AR、AWP、SSG 08 等，CT 警方显示 M4A1-S、M4A4、USP-S、AWP 等，不再出现 CT 看到 AK、T 看到 M4A1-S 的串阵营显示。
+- 本场自有装备仍带「本场」标并显示本场皮肤；点选任意装备后仍可照原界面在涂装画廊换肤。
+- 截图：`ui-loadout-restored.png`（T 匪方，含加利尔 AR）、`ui-loadout-restored-ct.png`（CT 警方）。
