@@ -7,7 +7,7 @@
   --panel: #f8f8f8;
   --txt: #18181b;
   --dim: #6f7278;
-  --muted: #878a90;
+  --muted: #6e727a;
   --rule: #e7e7e7;
   --line: #e3e3e3;
   --edge: #d2d3d6;
@@ -15,7 +15,7 @@
   --hover: #ececec;
   --tile: #ffffff;
   --tile2: #ffffff;
-  --primary: #1777ff;
+  --primary: #0f6ce8;
   --tint: #1466d8;
   --hot: #1777ff;
   --active: #e4efff;
@@ -156,4 +156,26 @@ footer {
 }
 .modal::backdrop {
   background: #17181c59;
+}
+
+/* 拖放/加载遮罩：改中性浅色，不用原紫色 */
+.drag,
+.loading {
+  background: #f3f3f3e6;
+  color: var(--txt);
+}
+/* 选中行：圆角胶囊、纯浅蓝底、去掉左侧竖条 */
+.weapon:hover {
+  border-radius: 10px;
+}
+.weapon.chosen {
+  background: var(--active);
+  border-radius: 10px;
+  box-shadow: none;
+}
+.weapon.chosen:before {
+  display: none;
+}
+.tile.picked {
+  background: var(--selected);
 }
