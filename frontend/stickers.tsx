@@ -175,14 +175,16 @@ function StickerPicker({
 }
 export function Stickers({
   items,
+  original,
   update,
 }: {
   items: Sticker[] | null;
+  original: Sticker[];
   update: (items: Sticker[] | null) => void;
 }) {
   const [slot, edit] = useState<number | null>(null);
-  const { rows } = useRows(!!items?.length);
-  const list = items ?? [];
+  const list = items ?? original;
+  const { rows } = useRows(!!list.length);
   const remove = (s: number) => list.filter((x) => x.slot !== s);
   return (
     <>
@@ -198,12 +200,12 @@ export function Stickers({
             onClick={() => update(null)}
           >
             <Undo2 />
-            恢复原样
+            恢复原印花
           </button>
         )}
         <button
           className="text"
-          disabled={items?.length === 0}
+          disabled={!list.length && items !== null}
           title="移除这把武器上的全部印花"
           onClick={() => update([])}
         >

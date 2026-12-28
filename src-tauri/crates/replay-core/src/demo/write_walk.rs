@@ -177,6 +177,15 @@ pub fn write_demo(
     me: i64,
     palette: HashMap<(i32, i32), Selection>,
 ) -> Result<WriteWalkResult, String> {
+    write_progress(data, me, palette, &mut |_| {})
+}
+
+pub(crate) fn write_progress(
+    data: &[u8],
+    me: i64,
+    palette: HashMap<(i32, i32), Selection>,
+    progress: &mut dyn FnMut(usize),
+) -> Result<WriteWalkResult, String> {
     let frames = read_frames(data)?;
 
     // Pass 1: collect instance baselines (kind 13 string tables), Go walk's first loop.
@@ -206,6 +215,7 @@ pub fn write_demo(
     out.extend_from_slice(&data[..16]);
 
     for (i, fr) in frames.iter().enumerate() {
+        progress(fr.pos);
         let next_pos = frames.get(i + 1).map(|f| f.pos).unwrap_or(data.len());
         ctx.full_snapshot = fr.kind == FrameKind::FullSnapshot;
 

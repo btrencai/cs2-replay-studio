@@ -1,7 +1,6 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   ChevronDown,
@@ -29,10 +28,11 @@ import {
   put,
   equipped,
   owned,
-  setTeam,
-  isKnife,
+  ownedSlots,
+  sides,
+  cleanWornStickers,
   firstOwned,
-  wornSkin,
+  original,
   applyWornSkins,
   other,
   sideName,
@@ -46,6 +46,7 @@ import { Gallery, Inspector, Sidebar } from "./editor";
 import { Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
+import { Updates } from "./updates";
 import { Welcome } from "./welcome";
 import "./style.css";
 import "./panels.css";
@@ -142,17 +143,40 @@ function App() {
   const saveTask = useRef(Promise.resolve());
   const lastSave = useRef(0);
   const { draft, side, favorites, theme } = state;
+  // Native drop listeners are registered once, but preferences can change between imports.
+  const currentSettings = useRef(state);
+  useEffect(() => {
+    currentSettings.current = state;
+  }, [state]);
   const team = draft.teams[side];
-  const item = equipped(team, key);
+  const pick = equipped(team, key);
   const player = match?.info.players.find(
     (p) => p.id === state.preferredPlayer,
   );
-  const worn = wornSkin(player, side, key);
-  useEffect(() => {
-    if (!player || owned(player, side, key)) return;
-    const next = firstOwned(player, side);
-    if (next !== undefined) select(next);
-  }, [match, player, side]);
+  const scope = [match?.info.key, player?.id, side].join("-");
+  const source = original(player, side, key);
+  const baseline = useMemo(() => player && applyWornSkins(player), [player]);
+  const initialItem = baseline ? equipped(baseline.teams[side], key) : pick;
+  const item = pick.keep ? initialItem : pick;
+  const drafts = useRef(new Map<string, Plan>());
+  const dirtyCount = player
+    ? sides.reduce(
+        (total, s) =>
+          total +
+          ownedSlots(player, s).filter(
+            (id) => !equipped(draft.teams[s], id).keep,
+          ).length,
+        0,
+      )
+    : 0;
+  const activeJob = useRef<Channel<Progress> | null>(null);
+  function track() {
+    const job = new Channel<Progress>((event) => {
+      if (activeJob.current === job) stage(event);
+    });
+    activeJob.current = job;
+    return job;
+  }
   const update = (patch: Partial<Settings>) =>
     replace((s) => ({ ...s, ...patch }));
   const close = () => show(null);
@@ -181,40 +205,56 @@ function App() {
   const folder = (configs: boolean) =>
     invoke("open_folder", { configs }).catch(fail);
   function choose(p: Player) {
-    update({ preferredPlayer: p.id, draft: applyWornSkins(draft, p) });
-    if (!owned(p, side, key)) {
-      const next = firstOwned(p, side);
-      if (next !== undefined) select(next);
+    if (p.id !== player?.id) {
+      if (player) drafts.current.set(player.id, draft);
+      history.current = [];
+      const nextSide = firstOwned(p, side) !== undefined ? side : other(side);
+      select(firstOwned(p, nextSide) ?? 7);
+      update({
+        preferredPlayer: p.id,
+        side: nextSide,
+        draft: drafts.current.get(p.id) ?? applyWornSkins(p),
+      });
     }
     close();
   }
-  async function open(path: string | null = null) {
+  async function open(path: string | null = null, settings?: Settings) {
     if (pending.current) return;
     if (!native) {
       fail("请在 Tauri 客户端中导入本地文件。");
       return;
     }
     pending.current = true;
-    if (path) stage({ label: "读取回放文件", progress: 1 });
+    if (path) stage({ label: "读取回放文件", progress: 0 });
     try {
-      const data = await invoke<Match | null>("import_match", { path });
+      const data = await invoke<Match | null>("import_match", {
+        path,
+        progress: track(),
+      });
       if (!data) return;
-      setMatch(data);
       if (!data.info.players.length) throw Error("这份回放没有可选择的玩家。");
-      replace((s) => {
-        const p =
-          data.info.players.find((p) => p.id === s.preferredPlayer) ??
-          data.info.players[0];
-        return {
-          ...s,
-          preferredPlayer: p.id,
-          draft: applyWornSkins(s.draft, p),
-        };
+      drafts.current.clear();
+      history.current = [];
+      setMatch(data);
+      const preferred = settings ?? currentSettings.current;
+      const p =
+        data.info.players.find((p) => p.id === preferred.preferredPlayer) ??
+        data.info.players[0];
+      const nextSide =
+        firstOwned(p, preferred.side) !== undefined
+          ? preferred.side
+          : other(preferred.side);
+      select(firstOwned(p, nextSide) ?? 7);
+      update({
+        preferredPlayer: p.id,
+        side: nextSide,
+        draft: applyWornSkins(p),
       });
       show("players");
     } catch (e) {
       fail(e);
     } finally {
+      activeJob.current = null;
       pending.current = false;
       stage(null);
     }
@@ -227,18 +267,20 @@ function App() {
     }
     if (pending.current) return;
     pending.current = true;
-    stage({ label: "检查装备参数", progress: 4 });
+    stage({ label: "检查装备参数", progress: 0 });
     try {
       result(
         await invoke<Exported>("export_match", {
           key: match.info.key,
           player: player.id,
           plan: draft,
+          progress: track(),
         }),
       );
     } catch (e) {
       fail(e);
     } finally {
+      activeJob.current = null;
       pending.current = false;
       stage(null);
     }
@@ -268,7 +310,12 @@ function App() {
                 },
                 skins: {
                   2: {
-                    4: { kit: 3, seed: 442.3866, wear: 0.035745036, stickers: [] },
+                    4: {
+                      kit: 3,
+                      seed: 442.3866,
+                      wear: 0.035745036,
+                      stickers: [],
+                    },
                     7: {
                       kit: 639,
                       seed: 345,
@@ -280,12 +327,32 @@ function App() {
                         { slot: 3, id: 5283, wear: 0.8851126, rotation: 0 },
                       ],
                     },
-                    515: { kit: 1110, seed: 45, wear: 0.118632555, stickers: [] },
+                    515: {
+                      kit: 1110,
+                      seed: 45,
+                      wear: 0.118632555,
+                      stickers: [],
+                    },
                   },
                   3: {
-                    16: { kit: 1266, seed: 272.5517, wear: 0.12918788, stickers: [] },
-                    61: { kit: 1431, seed: 991.7432, wear: 0.12735364, stickers: [] },
-                    515: { kit: 1110, seed: 45, wear: 0.118632555, stickers: [] },
+                    16: {
+                      kit: 1266,
+                      seed: 272.5517,
+                      wear: 0.12918788,
+                      stickers: [],
+                    },
+                    61: {
+                      kit: 1431,
+                      seed: 991.7432,
+                      wear: 0.12735364,
+                      stickers: [],
+                    },
+                    515: {
+                      kit: 1110,
+                      seed: 45,
+                      wear: 0.118632555,
+                      stickers: [],
+                    },
                   },
                 },
               },
@@ -293,6 +360,9 @@ function App() {
           },
         };
         setMatch(previewMatch);
+        select(
+          new URLSearchParams(location.search).get("side") === "3" ? 16 : 7,
+        );
         const previewSide =
           new URLSearchParams(location.search).get("side") === "3"
             ? 3
@@ -300,7 +370,7 @@ function App() {
         replace((s) => ({
           ...s,
           preferredPlayer: id,
-          draft: applyWornSkins(s.draft, previewMatch.info.players[0]),
+          draft: applyWornSkins(previewMatch.info.players[0]),
           ...(previewSide ? { side: previewSide } : {}),
         }));
       }
@@ -308,7 +378,6 @@ function App() {
     }
     const current = getCurrentWebviewWindow();
     const listeners = [
-      listen<Progress>("stage", (e) => stage(e.payload)),
       current.onDragDropEvent(({ payload }) => {
         dragging(payload.type === "enter" || payload.type === "over");
         if (payload.type === "drop" && !pending.current) {
@@ -324,9 +393,10 @@ function App() {
     invoke<Boot>("bootstrap")
       .then((x) => {
         setIcons(x.icons);
-        replace(restore(x.state));
+        const restored = restore(x.state);
+        replace(restored);
         setSafe(true);
-        if (x.file) open(x.file);
+        if (x.file) open(x.file, restored);
       })
       .catch((e) => {
         setStatus("配置只读");
@@ -504,8 +574,12 @@ function App() {
               type="button"
               className="btn primary"
               aria-label="导出 DEM"
-              title={player ? "导出当前玩家的 DEM" : "请先选择玩家"}
-              disabled={!!progress}
+              title={
+                dirtyCount
+                  ? "导出 " + dirtyCount + " 项装备修改"
+                  : "请先选择本场装备并修改外观"
+              }
+              disabled={!!progress || !dirtyCount}
               onClick={() => render()}
             >
               <Download />
@@ -572,31 +646,29 @@ function App() {
             </button>
           </nav>
           <Sidebar
+            key={scope}
             team={team}
             id={key}
             side={side}
             player={player}
             selectSide={(s) => {
+              if (s === side) return;
               update({ side: s });
               if (player && !owned(player, s, key)) {
                 const next = firstOwned(player, s);
                 if (next !== undefined) select(next);
               }
             }}
-            select={(next) => {
-              select(next);
-              if (isKnife(next) && team.knife !== next) {
-                change(setTeam(draft, side, { ...team, knife: next }));
-              }
-            }}
+            select={select}
           />
           <Gallery
-            key={item.id}
+            key={`gallery-${scope}-${item.id}`}
             item={item}
             update={modify}
             favorites={favorites}
             has={player ? owned(player, side, key) : undefined}
-            worn={worn}
+            source={source}
+            noIcons={native && !icons}
             star={(k) =>
               update({
                 favorites: favorites.includes(k)
@@ -606,14 +678,25 @@ function App() {
             }
           />
           <Inspector
-            key={item.id + "-" + side}
+            key={`inspector-${scope}-${item.id}`}
             item={item}
             team={team}
             side={side}
             update={modify}
-            worn={worn}
+            source={source}
+            restore={() => modify(initialItem)}
             copy={() => {
-              change(put(draft, other(side), item));
+              change(
+                put(draft, other(side), {
+                  ...item,
+                  keep: false,
+                  stickers:
+                    item.id >= 500
+                      ? null
+                      : (item.stickers ??
+                        cleanWornStickers(source?.worn?.stickers ?? [])),
+                }),
+              );
               notify("当前装备已复制到" + sideName(other(side)));
             }}
           />
@@ -632,7 +715,9 @@ function App() {
         <span className="divider" />
         <span>
           <ShieldCheck />
-          仅修改自有装备 · 跳过捡枪
+          {match
+            ? `已修改 ${dirtyCount} 件 · 跳过捡枪`
+            : "仅修改自有装备 · 跳过捡枪"}
         </span>
         {match && !icons && native && (
           <span
@@ -643,6 +728,7 @@ function App() {
           </span>
         )}
         <div className="spacer" />
+        <Updates />
         <button
           className="output"
           title="打开回放目录"

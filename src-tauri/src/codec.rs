@@ -92,9 +92,13 @@ fn to_info(i: &replay_core::ReplayInfo) -> Info {
 
 impl Session {
     /// Open a replay from the decompressed bytes (after `files::input`).
-    pub fn open(bytes: Vec<u8>, file: String, progress: impl Fn(u16)) -> Result<Self> {
-        let mut cb = |p: replay_core::Progress| progress(p.percent as u16);
-        let inner = replay_core::ReplaySession::open(bytes, &mut cb).map_err(|e| e.to_string())?;
+    pub fn open(
+        bytes: Vec<u8>,
+        file: String,
+        mut progress: impl FnMut(replay_core::Progress),
+    ) -> Result<Self> {
+        let inner =
+            replay_core::ReplaySession::open(bytes, &mut progress).map_err(|e| e.to_string())?;
         let info = to_info(inner.info());
         Ok(Self { inner, info, file })
     }
@@ -105,13 +109,12 @@ impl Session {
         &self,
         player: &str,
         changes: Vec<replay_core::Edit>,
-        progress: impl Fn(u16),
+        mut progress: impl FnMut(replay_core::Progress),
     ) -> Result<Vec<u8>> {
         let id: u64 = player.parse().map_err(|_| "找不到所选玩家。".to_string())?;
-        let mut cb = |p: replay_core::Progress| progress(p.percent as u16);
         let out = self
             .inner
-            .render(replay_core::SteamId(id), &changes, &mut cb)
+            .render(replay_core::SteamId(id), &changes, &mut progress)
             .map_err(|e| e.to_string())?;
         Ok(out.bytes)
     }

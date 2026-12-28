@@ -78,8 +78,7 @@ export const knives = catalog.filter((g) => isKnife(g.id));
 export const groups: [string, number[]][] = [
   ["步枪", [7, 60, 16, 13, 9, 40]],
   ["手枪", [4, 61, 1]],
-  ["刀具", knives.map((k) => k.id)],
-  ["手套", [5030]],
+  ["近战与手套", [42, 5030]],
   ["冲锋枪", [17, 34, 33, 23, 24, 19, 26]],
   ["其他步枪", [8, 10, 39, 11, 38]],
   ["其他手枪", [32, 36, 30, 3, 2, 63, 64]],
@@ -102,14 +101,45 @@ export const wornSkin = (
   s: Side,
   id: number,
 ): WornSkin | undefined => {
-  const all = p?.skins?.[s];
-  if (!all) return undefined;
-  if (id === 42) {
-    const k = Object.keys(all).find((v) => isKnife(Number(v)));
-    return k ? all[k] : undefined;
-  }
-  return all[id];
+  return p?.skins?.[s]?.[sourceId(p, s, id)];
 };
+function sourceId(p: Player | undefined, s: Side, slot: number) {
+  if (slot !== 42) return slot;
+  const own = p?.own[s] ?? [];
+  return (
+    own.find((id) => isKnife(id) && p?.skins?.[s]?.[id]) ??
+    own.find(isKnife) ??
+    own.find((id) => id === 42 || id === 59) ??
+    42
+  );
+}
+export function ownedSlots(p: Player, side: Side) {
+  return groups.flatMap(([, ids]) => ids.filter((id) => owned(p, side, id)));
+}
+export type Original = {
+  id: number;
+  name: string;
+  label: string;
+  finish?: Skin;
+  worn?: WornSkin;
+};
+export function original(
+  p: Player | undefined,
+  side: Side,
+  slot: number,
+): Original | undefined {
+  if (!owned(p, side, slot)) return;
+  const id = sourceId(p, side, slot);
+  const worn = wornSkin(p, side, slot);
+  const finish = guns[id]?.skins.find((x) => x.id === worn?.kit);
+  return {
+    id,
+    worn,
+    finish,
+    name: finish?.group ?? guns[id]?.name ?? "默认刀",
+    label: finish?.cn ?? (worn?.kit ? "涂装 #" + worn.kit : "原版 / 未识别"),
+  };
+}
 export const firstOwned = (
   p: Player | undefined,
   s: Side,
@@ -121,48 +151,34 @@ export const firstOwned = (
   }
   return undefined;
 };
-/** Put a player's actually worn skins into the draft for both sides. */
-export function applyWornSkins(plan: Plan, p: Player | undefined): Plan {
-  if (!p) return plan;
-  let out = plan;
-  for (const s of sides) {
-    const own = p.own?.[s] ?? [];
-    let team = out.teams[s];
-    const knife = own.find((v) => isKnife(v));
-    if (knife !== undefined) team = { ...team, knife };
-    const slots: number[] = [];
-    for (const v of own) {
-      const k = isKnife(v) || v === 59 || v === 42 ? 42 : v;
-      if (!slots.includes(k)) slots.push(k);
-    }
-    for (const slot of slots) {
-      const w = wornSkin(p, s, slot);
-      if (!w) continue;
-      const cur = slot === 42 ? team.picks[team.knife] : team.picks[slot];
-      if (!cur) continue;
-      const def = guns[cur.id]?.skins.find((x) => x.id === w.kit);
-      if (!def) continue;
-      const next: Choice = {
-        ...cur,
-        keep: false,
-        kit: def.id,
-        seed: clamp(Math.round(w.seed), 0, 1000),
-        wear: clamp(w.wear, def.min, def.max),
-        stickers: cur.id >= 500 ? null : cleanWornStickers(w.stickers),
+// The preview can use the original finish without rewriting the item. This
+// preserves fractional seeds and attributes the editor does not represent.
+export function applyWornSkins(p: Player): Plan {
+  const out = preset("keep");
+  for (const side of sides) {
+    const team = out.teams[side];
+    for (const slot of ownedSlots(p, side)) {
+      const { id, finish, worn } = original(p, side, slot)!;
+      if (slot === 42 && isKnife(id) && guns[id]) team.knife = id;
+      if (!finish || !worn) continue;
+      team.picks[id] = {
+        ...team.picks[id],
+        kit: finish.id,
+        seed: clamp(Math.round(worn.seed), 0, 1000),
+        wear: clamp(worn.wear, finish.min, finish.max),
       };
-      team = { ...team, picks: { ...team.picks, [cur.id]: next } };
     }
-    out = setTeam(out, s, team);
   }
   return out;
 }
-function cleanWornStickers(list: Sticker[]): Sticker[] | null {
+export function cleanWornStickers(list: Sticker[]): Sticker[] {
   const seen = new Set<number>();
   const out: Sticker[] = [];
   for (const s of list ?? []) {
     if (out.length >= 5) break;
     const slot = Math.round(s.slot);
-    if (!Number.isInteger(slot) || slot < 0 || slot > 4 || seen.has(slot)) continue;
+    if (!Number.isInteger(slot) || slot < 0 || slot > 4 || seen.has(slot))
+      continue;
     seen.add(slot);
     out.push({
       slot,
@@ -207,7 +223,9 @@ export function standard(g: Gun, kind: Kind = "kit"): Choice {
             wear: 0.008,
             rotation: 0,
           }))
-        : null,
+        : g.id >= 500 || kind === "keep"
+          ? null
+          : [],
   };
 }
 function newTeam(kind: Kind): Team {
@@ -246,7 +264,7 @@ export function selectKit(p: Choice, s: Skin): Choice {
     keep: false,
     kit: s.id,
     wear: clamp(p.wear, s.min, s.max),
-    stickers: isKnife(p.id) ? null : p.stickers,
+    stickers: p.id >= 500 ? null : p.kit !== s.id || p.keep ? [] : p.stickers,
   };
 }
 const inRange = (x: number, min: number, max: number) =>

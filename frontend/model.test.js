@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import {
   catalog,
   groups,
+  original,
+  ownedSlots,
+  firstOwned,
   knives,
   owned,
   readPlan,
@@ -19,10 +22,12 @@ import {
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = groups.flatMap((x) => x[1]);
-  expect(all.sort()).toEqual(catalog.map((x) => x.id).sort());
+  expect(all.filter((id) => id === 42)).toHaveLength(1);
+  const reachable = all.flatMap((id) =>
+    id === 42 ? knives.map((k) => k.id) : [id],
+  );
+  expect(reachable.sort()).toEqual(catalog.map((x) => x.id).sort());
   expect(knives).toHaveLength(20);
-  const knifeGroup = groups.find(([name]) => name === "刀具")?.[1];
-  expect(knifeGroup).toEqual(knives.map((k) => k.id));
   for (const g of catalog) {
     expect(new Set(g.skins.map((v) => v.id)).size).toEqual(g.skins.length);
     expect(
@@ -117,9 +122,8 @@ test("applyWornSkins makes each player's own worn skin the starting draft", () =
       3: { 16: { kit: 695, seed: 22, wear: 0.03, stickers: [] } },
     },
   };
-  const draft = preset();
-  const da = applyWornSkins(draft, a);
-  const db = applyWornSkins(draft, b);
+  const da = applyWornSkins(a);
+  const db = applyWornSkins(b);
   expect(da.teams[2].picks[7].kit).toBe(639);
   expect(da.teams[3].picks[16].kit).toBe(1266);
   expect(db.teams[2].picks[7].kit).toBe(302);
@@ -142,11 +146,54 @@ test("knives never carry sticker arrays from worn skins or old drafts", () => {
       },
     },
   };
-  const d = applyWornSkins(preset(), p);
+  const d = applyWornSkins(p);
   expect(d.teams[2].knife).toBe(507);
   expect(d.teams[2].picks[507].stickers).toBe(null);
   expect(readPlan(d).teams[2].picks[507].stickers).toBe(null);
   const dirty = preset();
   dirty.teams[2].picks[507].stickers = [];
   expect(readPlan(dirty).teams[2].picks[507].stickers).toBe(null);
+});
+
+test("one slot for all knives including stock models, and no invented finishes", () => {
+  const p = {
+    own: { 2: [59, 515, 42, 999], 3: [42, 7] },
+    skins: { 3: { 7: { kit: 999999 } } },
+  };
+  expect(ownedSlots(p, 2)).toEqual([42]);
+  expect(firstOwned(p, 2)).toBe(42);
+  expect(original(p, 2, 42).id).toBe(515);
+  expect(original(p, 3, 42).name).toBe("默认刀");
+  expect(original(p, 3, 7).label).toBe("涂装 #999999");
+  expect(original(p, 2, 7)).toBeUndefined();
+});
+test("only the edited gun is exported and switching finishes drops original stickers", () => {
+  const p = {
+    own: { 2: [7, 515], 3: [16] },
+    skins: {
+      2: {
+        7: {
+          kit: 639,
+          wear: 0.12,
+          seed: 14,
+          stickers: [{ slot: 1, id: 4963, wear: 0, rotation: 0 }],
+        },
+      },
+    },
+  };
+  const draft = applyWornSkins(p);
+  const ak = equipped(draft.teams[2], 7);
+  expect(ak.keep).toBe(true);
+  const pick = selectKit(ak, skin(preset().teams[2].picks[7]));
+  expect(pick.stickers).toEqual([]);
+  const edited = put(draft, 2, pick);
+  expect(
+    Object.values(edited.teams)
+      .flatMap((t) => Object.values(t.picks))
+      .filter((x) => !x.keep),
+  ).toEqual([pick]);
+  const custom = preset("major").teams[2].picks[7];
+  expect(selectKit(custom, skin(custom)).stickers).toEqual(custom.stickers);
+  expect(selectKit(custom, skin(ak)).stickers).toEqual([]);
+  expect(preset().teams[2].picks[7].stickers).toEqual([]);
 });

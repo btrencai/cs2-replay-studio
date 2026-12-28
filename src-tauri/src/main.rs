@@ -14,7 +14,7 @@ use std::{
     process::Command,
     sync::{Arc, Mutex},
 };
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{ipc::Channel, Manager, State};
 type Result<T> = std::result::Result<T, String>;
 type Backend = Arc<Mutex<Option<Session>>>;
 
@@ -59,12 +59,21 @@ fn share_plan(name: String, plan: plan::Plan) -> Result<String> {
         &name,
         &serde_json::to_vec_pretty(&plan).map_err(text)?,
         None,
+        |_| {},
     )
 }
 #[tauri::command]
 fn open_folder(configs: bool) -> Result<()> {
     let p = files::folder(if configs { "profiles" } else { "replays" })?;
     Command::new("explorer.exe").arg(p).spawn().map_err(text)?;
+    Ok(())
+}
+#[tauri::command]
+fn open_releases() -> Result<()> {
+    Command::new("explorer.exe")
+        .arg("https://github.com/btrencai/cs2-replay-studio/releases/latest")
+        .spawn()
+        .map_err(text)?;
     Ok(())
 }
 #[tauri::command]
@@ -87,9 +96,19 @@ async fn load_plan() -> Result<Option<Value>> {
     .await
     .map_err(text)?
 }
+fn reporter(channel: Channel<Value>) -> impl FnMut(&str, u8) {
+    let mut last = None;
+    move |label, percent| {
+        if last.is_none_or(|n| percent > n) {
+            let _ = channel.send(json!({"label":label, "progress":percent}));
+            last = Some(percent);
+        }
+    }
+}
+
 #[tauri::command]
 async fn import_match(
-    app: AppHandle,
+    progress: Channel<Value>,
     match_state: State<'_, Backend>,
     path: Option<String>,
 ) -> Result<Option<Value>> {
@@ -111,16 +130,15 @@ async fn import_match(
             .to_string_lossy()
             .into_owned();
         let mut guard = backend.try_lock().map_err(|_| "回放处理中，请稍候。")?;
-        let _ = app.emit("stage", json!({"label":"读取回放文件","progress":2}));
-        let input = files::input(&p)?;
-        let session = Session::open(input, filename, |n| {
-            let _ = app.emit(
-                "stage",
-                json!({"label":"识别阵营、玩家与装备","progress":5+n*93/101}),
-            );
+        let mut report = reporter(progress);
+        report("读取回放文件", 0);
+        let input = files::input(&p, |n| report("读取与解压回放", n / 5))?;
+        let session = Session::open(input, filename, |p| {
+            report(p.label, 21 + (u16::from(p.percent) * 78 / 100) as u8);
         })?;
         let response = json!({"file":session.file,"info":session.info});
         *guard = Some(session);
+        report("载入完成", 100);
         Ok(Some(response))
     })
     .await
@@ -128,7 +146,7 @@ async fn import_match(
 }
 #[tauri::command]
 async fn export_match(
-    app: AppHandle,
+    progress: Channel<Value>,
     match_state: State<'_, Backend>,
     key: String,
     player: String,
@@ -150,19 +168,17 @@ async fn export_match(
         let name = p.name.clone();
         let changes = plan.prepare(p)?;
         let count = changes.len();
-        let demo = session.render(&player, changes, |n| {
-            let (label, progress) = match n {
-                1 => ("按原主与阵营写入装备", 23),
-                2 => ("回读实体、长度表和跳转快照", 68),
-                _ => ("保存回放与配置", 96),
-            };
-            let _ = app.emit("stage", json!({"label":label,"progress":progress}));
+        let mut report = reporter(progress);
+        let demo = session.render(&player, changes, |p| {
+            report(p.label, 1 + (u16::from(p.percent) * 92 / 100) as u8);
         })?;
         let filename = files::publish(
             &name,
             &serde_json::to_vec_pretty(&plan).map_err(text)?,
             Some(&demo),
+            |n| report("保存回放与配置", 93 + (u16::from(n) * 6 / 100) as u8),
         )?;
+        report("导出完成", 100);
         Ok(json!({"file":filename,"count":count}))
     })
     .await
@@ -210,6 +226,7 @@ fn main() {
             share_plan,
             load_plan,
             open_folder,
+            open_releases,
             import_match,
             export_match
         ])

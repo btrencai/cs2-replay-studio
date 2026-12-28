@@ -183,12 +183,12 @@ fn raw_bzip_and_zip_use_the_same_data() {
     };
     archive(false);
     for path in [&raw, &bz, &zip] {
-        assert_eq!(files::input(path).unwrap(), bytes)
+        assert_eq!(files::input(path, |_| {}).unwrap(), bytes)
     }
     archive(true);
-    assert!(files::input(&zip).is_err());
+    assert!(files::input(&zip, |_| {}).is_err());
     fs::write(&raw, b"not a Source 2 replay").unwrap();
-    assert!(files::input(&raw).is_err());
+    assert!(files::input(&raw, |_| {}).is_err());
     for path in [&raw, &bz, &zip] {
         fs::remove_file(path).unwrap()
     }
@@ -199,7 +199,7 @@ fn raw_bzip_and_zip_use_the_same_data() {
 #[ignore = "set REPLAY_STUDIO_DEMO to a local CS2 demo file"]
 fn real_replay_round_trip() {
     let source = std::env::var("REPLAY_STUDIO_DEMO").unwrap();
-    let data = files::input(Path::new(&source)).unwrap();
+    let data = files::input(Path::new(&source), |_| {}).unwrap();
     let session = Session::open(data, "round-trip.dem".into(), |_| {}).unwrap();
     let actor = session
         .info
@@ -214,4 +214,66 @@ fn real_replay_round_trip() {
     assert_eq!(session.info.players.len(), another.info.players.len());
     assert_eq!(session.info.patch, another.info.patch);
     assert_eq!(session.info.map, another.info.map);
+}
+
+#[test]
+#[ignore = "set REPLAY_STUDIO_DEMO to a replay with a stickered AK-47"]
+fn single_finish_clears_stickers_and_reports_progress() {
+    let path = std::env::var("REPLAY_STUDIO_DEMO").unwrap();
+    let mut reads = vec![];
+    let input = files::input(Path::new(&path), |n| reads.push(n)).unwrap();
+    assert_eq!(reads.last(), Some(&100));
+    assert!(reads.windows(2).all(|p| p[0] <= p[1]));
+    let mut importing = vec![];
+    let session = Session::open(input, "sample.dem".into(), |p| importing.push(p.percent)).unwrap();
+    let player = session
+        .info
+        .players
+        .iter()
+        .find(|p| {
+            p.skins
+                .get(&2)
+                .and_then(|items| items.get(&7))
+                .is_some_and(|w| w.kit != 707 && !w.stickers.is_empty())
+        })
+        .expect("sample needs a stickered T AK");
+    let plan: plan::Plan = serde_json::from_value(json!({"version":3,"teams":{
+        "2":{"knife":515,"picks":{"7":{"id":7,"kit":707,"wear":0.008,"seed":417,"keep":false,"stickers":[]}}},
+        "3":{"knife":515,"picks":{}}
+    }})).unwrap();
+    let edits = plan.prepare(player).unwrap();
+    assert_eq!(edits.len(), 1);
+    let mut exporting = vec![];
+    let bytes = session
+        .render(&player.id, edits, |p| exporting.push(p.percent))
+        .unwrap();
+    for steps in [&importing, &exporting] {
+        assert_eq!(steps.first(), Some(&0));
+        assert_eq!(steps.last(), Some(&100));
+        assert!(steps.windows(2).all(|p| p[0] < p[1]));
+        assert!(steps.len() >= 40, "insufficient progress events: {steps:?}");
+    }
+    println!(
+        "Progress events: import {} / export {}",
+        importing.len(),
+        exporting.len()
+    );
+    let after = Session::open(bytes, "result.dem".into(), |_| {}).unwrap();
+    for before in &session.info.players {
+        let current = after
+            .info
+            .players
+            .iter()
+            .find(|p| p.id == before.id)
+            .unwrap();
+        assert_eq!(before.own, current.own);
+        let mut expected = serde_json::to_value(&before.skins).unwrap();
+        if before.id == player.id {
+            let ak = &current.skins[&2][&7];
+            assert_eq!(ak.kit, 707);
+            assert!(ak.stickers.is_empty());
+            expected["2"]["7"] = json!(ak);
+        }
+        assert_eq!(expected, json!(current.skins));
+    }
 }

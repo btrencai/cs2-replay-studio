@@ -18,6 +18,8 @@ import {
   type Settings,
   type Plan,
   type Kind,
+  ownedSlots,
+  original,
   sideName,
   other,
   readPlan,
@@ -39,7 +41,8 @@ export function Players({
     matches(p.name + " " + p.id, q),
   );
   const skinCount = (p: Player, side: 2 | 3) =>
-    Object.keys(p.skins?.[side] ?? {}).length;
+    ownedSlots(p, side).filter((slot) => original(p, side, slot)?.worn?.kit)
+      .length;
   return (
     <Modal title="选择玩家" close={close} styleName="players">
       <p className="file-name" title={match.file}>
@@ -61,9 +64,10 @@ export function Players({
             </span>
             <span className="push team-label">
               <b> T </b>
-              {p.own[2]?.length ?? 0}
-              <em className="skin-count">皮肤 {skinCount(p, 2)}</em>　<b> CT </b>
-              {p.own[3]?.length ?? 0}
+              {ownedSlots(p, 2).length}
+              <em className="skin-count">皮肤 {skinCount(p, 2)}</em>　
+              <b> CT </b>
+              {ownedSlots(p, 3).length}
               <em className="skin-count">皮肤 {skinCount(p, 3)}</em>
             </span>
             {p.id === selected?.id ? <Check /> : <ChevronsRight />}
@@ -72,7 +76,8 @@ export function Players({
         {!options.length && <p className="empty">没有匹配的玩家</p>}
       </div>
       <p className="hint">
-        T、CT 各自列为本场该阵营拥有的装备种类（含刀和手套）与读取到的该阵营皮肤数。
+        T、CT
+        各自列为本场该阵营拥有的装备种类（含刀和手套）与读取到的该阵营皮肤数。
       </p>
     </Modal>
   );

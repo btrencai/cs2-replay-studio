@@ -19,7 +19,37 @@ fn bounded(r: impl Read, size: u64) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
-pub fn input(path: &Path) -> Result<Vec<u8>> {
+// Count source bytes before bzip2 decompression. For ZIP this is the
+// uncompressed member length (a DEM or a BZ2 stream), never the archive size.
+struct Tracked<R, F> {
+    reader: R,
+    done: u64,
+    progress: F,
+}
+impl<R: Read, F: FnMut(u64)> Read for Tracked<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let len = buf.len().min(1 << 20);
+        let n = self.reader.read(&mut buf[..len])?;
+        self.done += n as u64;
+        (self.progress)(self.done);
+        Ok(n)
+    }
+}
+
+fn decode(reader: impl Read, size: u64, bz2: bool, mut report: impl FnMut(u8)) -> Result<Vec<u8>> {
+    let reader = Tracked {
+        reader,
+        done: 0,
+        progress: move |done: u64| report((done.min(size) * 100 / size.max(1)) as u8),
+    };
+    if bz2 {
+        bounded(bzip2::read::BzDecoder::new(reader), size)
+    } else {
+        bounded(reader, size)
+    }
+}
+
+pub fn input(path: &Path, progress: impl FnMut(u8)) -> Result<Vec<u8>> {
     let ext = path
         .extension()
         .and_then(|x| x.to_str())
@@ -31,8 +61,8 @@ pub fn input(path: &Path) -> Result<Vec<u8>> {
         return Err("请选择不超过 768 MiB 的非空回放文件。".into());
     }
     let data = match ext.as_str() {
-        "dem" => bounded(f, meta.len())?,
-        "bz2" => bounded(bzip2::read::BzDecoder::new(f), meta.len())?,
+        "dem" => decode(f, meta.len(), false, progress)?,
+        "bz2" => decode(f, meta.len(), true, progress)?,
         "zip" => {
             let mut files = zip::ZipArchive::new(f).map_err(|_| "无法打开 ZIP，请解压后导入。")?;
             let names = files
@@ -52,11 +82,12 @@ pub fn input(path: &Path) -> Result<Vec<u8>> {
                 .by_name(&names[0])
                 .map_err(|_| "不支持该压缩格式或文件已加密。")?;
             let size = member.size();
-            if names[0].to_lowercase().ends_with(".bz2") {
-                bounded(bzip2::read::BzDecoder::new(member), size)?
-            } else {
-                bounded(member, size)?
-            }
+            decode(
+                member,
+                size,
+                names[0].to_lowercase().ends_with(".bz2"),
+                progress,
+            )?
         }
         _ => return Err("请选择 .dem、.zip 或 .bz2 文件。".into()),
     };
@@ -77,20 +108,31 @@ fn stamp() -> u128 {
         .unwrap_or_default()
         .as_millis()
 }
-fn fresh(path: &Path, data: &[u8]) -> Result<()> {
+fn fresh(path: &Path, data: &[u8], mut progress: impl FnMut(u8)) -> Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(path)
         .map_err(|e| format!("无法新建文件。{e}"))?;
-    if let Err(e) = file.write_all(data).and_then(|_| file.sync_all()) {
+    let write = data.chunks(1 << 20).try_fold(0usize, |done, chunk| {
+        file.write_all(chunk)?;
+        let done = done + chunk.len();
+        progress((done as u64 * 100 / data.len() as u64) as u8);
+        Ok(done)
+    });
+    if let Err(e) = write.and_then(|_| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(path);
         return Err(format!("写入失败。{e}"));
     }
     Ok(())
 }
-pub fn publish(name: &str, plan: &[u8], demo: Option<&[u8]>) -> Result<String> {
+pub fn publish(
+    name: &str,
+    plan: &[u8],
+    demo: Option<&[u8]>,
+    progress: impl FnMut(u8),
+) -> Result<String> {
     let dir = folder(if demo.is_some() {
         "replays"
     } else {
@@ -107,10 +149,10 @@ pub fn publish(name: &str, plan: &[u8], demo: Option<&[u8]>) -> Result<String> {
         stamp()
     ));
     let cfg = base.with_extension("json");
-    fresh(&cfg, plan)?;
+    fresh(&cfg, plan, |_| {})?;
     let path = if let Some(b) = demo {
         let output = base.with_extension("dem");
-        if let Err(e) = fresh(&output, b) {
+        if let Err(e) = fresh(&output, b, progress) {
             let _ = fs::remove_file(cfg);
             return Err(e);
         }

@@ -64,14 +64,14 @@ pub fn read_string_tables(data: &[u8], baselines: &mut HashMap<i32, Vec<u8>>) {
 /// Read-only full walk. Returns stats; errors are strings (first desync location).
 pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
     let mut obs: Option<ObserveState> = None;
-    walk_inner(data, &mut obs, None)
+    walk_inner(data, &mut obs, None, &mut |_| {})
 }
 
 /// Inspect walk (stage 4): full read-only walk that also collects the
 /// per-player "own" inventory and names (Go `Inspect`).
 pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
     let mut obs = Some(ObserveState::new());
-    let stats = walk_inner(data, &mut obs, None)?;
+    let stats = walk_inner(data, &mut obs, None, &mut |_| {})?;
     Ok((stats, obs.unwrap_or_default()))
 }
 
@@ -91,8 +91,17 @@ pub fn inspect_info_audited(
     data: &[u8],
     assertions: &[crate::rewrite::apply::Assertion],
 ) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
+    inspect_progress(data, Some(assertions), &mut |_| {})
+}
+
+pub(crate) fn inspect_progress(
+    data: &[u8],
+    audit: Option<&[crate::rewrite::apply::Assertion]>,
+    progress: &mut dyn FnMut(usize),
+) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
     let mut obs = Some(ObserveState::new());
-    let stats = walk_inner(data, &mut obs, Some(assertions))?;
+    let stats = walk_inner(data, &mut obs, audit, progress)?;
+    progress(data.len());
     finish_info(data, stats, obs.unwrap_or_default())
 }
 
@@ -131,6 +140,7 @@ fn walk_inner(
     data: &[u8],
     obs: &mut Option<ObserveState>,
     audit: Option<&[crate::rewrite::apply::Assertion]>,
+    progress: &mut dyn FnMut(usize),
 ) -> Result<WalkStats, String> {
     let frames = super::frame::read_frames(data)?;
     let mut stats = WalkStats {
@@ -174,6 +184,7 @@ fn walk_inner(
     };
 
     for fr in &frames {
+        progress(fr.pos);
         stats.end_tick = fr.tick;
         match fr.kind {
             FrameKind::SendTables => {

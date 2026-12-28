@@ -42,14 +42,14 @@ A single portable exe — drop it in any writable folder and double-click. Needs
 </div>
 
 > [!IMPORTANT]
-> The editor <b>only reads replays</b> and never touches your source file or game folder: exporting writes a new DEM to the `replays` folder next to the exe, and the original replay stays as it was. Everything runs locally — no network, nothing uploaded.
+> The editor <b>only reads replays</b> and never touches your source file or game folder: exporting writes a new DEM to the `replays` folder next to the exe, and the original replay stays as it was. Replay processing stays local. Manual update checks and release links contact GitHub.
 
 <table align="center">
   <tr>
     <td align="center" width="25%"><h3>35</h3>weapons<br><sub>Zeus included</sub></td>
     <td align="center" width="25%"><h3>20</h3>knife types · <b>89</b> gloves<br><sub>7 categories</sub></td>
     <td align="center" width="25%"><h3>2,227</h3>skin combos<br><sub>plus 11,973 stickers</sub></td>
-    <td align="center" width="25%"><h3>0</h3>network calls<br><sub>local · open source</sub></td>
+    <td align="center" width="25%"><h3>0</h3>replay uploads<br><sub>local · open source</sub></td>
   </tr>
 </table>
 
@@ -58,8 +58,8 @@ A single portable exe — drop it in any writable folder and double-click. Needs
 - **Pick the loadout before you watch the match.** Every player in the replay can be dressed separately: switch T / CT, pick weapons, knives, gloves and stickers, tune wear, pattern and rotation.
 - **Only your own gear gets changed.** The editor matches items by their original owner: it replaces a weapon only when both the original owner and the current holder match, so a pickup from a teammate or opponent stays as it was; if the owner can't be confirmed, it skips.
 - **One replay in, one new DEM out.** Export re-parses the result and validates headers, entity order, length tables, snapshot structure and every rewritten field, then writes the replay and a same-named JSON into `replays`.
-- **Nothing to install.** One portable exe — open it and go. No network, no service, no data beyond the replay.
-- **Change just one gun.** Pick "keep all" in the library, then click that one weapon for the target side — only it is replaced, everything else stays put.
+- **Nothing to install.** One portable exe — open it and go. Edit and export offline.
+- **Change just one gun.** Only gear you edit is changed when you export.
 
 ## Features
 
@@ -74,9 +74,9 @@ A single portable exe — drop it in any writable folder and double-click. Needs
   </tr>
 </table>
 
-- **Per side**: T and CT each get their own loadout. The T / CT numbers in the list show how many item types that player ever owned on that side; a dot marks items they actually owned.
-- **Just one gun**: choose "keep all" in the library, then pick that weapon's skin on the target side — everything else stays as it was.
-- **Stickers**: up to five slots per gun; by default the replay's own stickers are kept. Adding one switches that gun to a custom list.
+- **Per side**: T and CT each get their own loadout. The T / CT numbers in the list show how many item types that player ever owned on that side; the list defaults to owned items with a single knife slot.
+- **Just one gun**: pick that weapon's skin on the target side — everything else stays as it was.
+- **Stickers**: up to five slots per gun; selecting a new finish clears the original stickers. Adding one switches that gun to a custom list.
 - **Config migration**: theme, favorites, draft, named configs and the last chosen player ID live in `profiles/studio.json`. Export a single JSON from the library to share a loadout; old array-format configs import too.
 - **Themes**: light and dark, one-click toggle.
 
@@ -85,13 +85,13 @@ A single portable exe — drop it in any writable folder and double-click. Needs
 1. Put `CS2ReplayStudio.exe` in a writable folder and double-click it. Needs WebView2; no build tools required.
 2. Drop in a CS2 replay, or press **Ctrl + O**. Supports `.dem`, `.dem.bz2`, and ZIP files containing a single DEM / DEM.BZ2; input and unpacked size are capped at 768 MiB.
 3. Pick a player by name or Steam ID. You can change player from the toolbar.
-4. Switch T and CT at the top left; filter to "owned this match" or set up gear for other matches ahead of time.
+4. Switch T and CT at the top left; the list starts with gear owned in this match. Choose Show all to browse the catalog.
 5. Pick a skin and tune wear, pattern and stickers. For a knife in "Knives & gloves", switch the knife type on the right; for gloves, filter by category in the middle.
 6. Click **Export DEM**. The app re-parses the result and validates it, then writes the replay and same-named JSON into the `replays` folder next to the exe and offers the `playdemo` command.
 
 > Validation covers the file header, entity order, length tables, snapshot structure and every rewritten field. Game versions and the replay protocol change, so after it passes in-app you should still confirm the look and playback after seeking in a matching CS2 version.
 
-The centre preview uses static images from your local inventory (pattern, wear and stickers are not composited into the preview). The app finds your Steam library automatically; if not, point the `CS2_GAME_DIR` environment variable at the `game\csgo` folder that contains `pak01_dir.vpk` before starting.
+Without game files, the catalog switches to a compact text list. The centre preview uses static images from your local inventory (pattern, wear and stickers are not composited into the preview). The app finds your Steam library automatically; if not, point the `CS2_GAME_DIR` environment variable at the `game\csgo` folder that contains `pak01_dir.vpk` before starting.
 
 ## FAQ
 
@@ -116,16 +116,16 @@ The centre shows static images from your local inventory — pattern, wear and s
 <details>
 <summary><b>Does it need the network?</b></summary>
 
-No. Everything runs locally — no account, no telemetry. Only building from source needs the network for dependencies.
+Editing and exporting work offline. Click the version in the footer and choose Check for updates to query the latest stable GitHub release. Close the editor before replacing the portable EXE and keep the profiles and replays folders.
 </details>
 
 ## Config and preview
 
-- **Ctrl + S** saves a named config covering both sides. **Ctrl + Z** undoes the last gear change. The bottom-right button copies only the current side; the library can copy whole sets.
+- **Ctrl + S** saves a named config covering both sides. **Ctrl + Z** undoes the last gear change. The bottom-right button copies only the selected item; the library can copy whole sets.
 - Theme, favorites, draft, named configs and the last chosen player ID are saved in `profiles/studio.json`; take the `profiles` folder to another PC.
 - Import new-style JSON and old array-format configs from the library; old configs apply to both sides and missing items keep their original gear. You can also import the JSON that was generated alongside a replay in `replays`.
 - Bundled: 35 weapons (Zeus included), 20 knife types, 7 categories with 89 gloves — 2,227 skin combos plus 11,973 stickers. All from a local snapshot shipped with the release.
-- A gun has up to five sticker slots; by default the replay's own stickers are kept. After adding one, each slot has its own wear and rotation. "Clear" removes all stickers; "Restore" goes back to the replay's originals.
+- A gun has up to five sticker slots; selecting a new finish clears the original stickers. After adding one, each slot has its own wear and rotation. "Clear" removes all stickers; "Restore" goes back to the replay's originals.
 
 ## Building from source
 

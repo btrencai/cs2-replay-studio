@@ -56,10 +56,13 @@ jobs:
           bun install --frozen-lockfile
 
       - name: Check and test
+        env:
+          RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           bun run check
+          if ($LASTEXITCODE -ne 0) { throw "Type check failed" }
           bun run test
 
       - name: Build portable EXE
@@ -101,13 +104,13 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: ${{ github.ref_type == 'tag' || github.ref == 'refs/heads/main' || inputs.tag != '' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.tag != '' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || format('v{0}-main.{1}', github.run_number, github.run_attempt)) }}
-      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') || github.ref_type == 'branch' }}
+      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') || (github.ref_type == 'branch' && !inputs.tag) }}
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -119,13 +122,16 @@ jobs:
         uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           name: "CS2 Replay Studio ${{ env.RELEASE_TAG }}"
           body: |
             ## CS2 Replay Studio ${{ env.RELEASE_TAG }}
 
             Windows x64 便携版。下载 `CS2ReplayStudio.exe` 并放到可写文件夹运行，需要已安装 WebView2。
 
-            - 支持 `.dem`、`.dem.bz2` 与 `.zip` 回放导入
+            - 导入 `.dem`、`.dem.bz2` 或 `.zip` 后按玩家查看 T / CT 本场自有装备
+            - 左侧选择刀具，右侧切换刀型。更换枪械涂装默认清除旧印花，可手动恢复
+            - 导入、改写、回读校验和保存均显示进度，底栏提供版本信息与手动更新检查
             - 导出到程序旁的 `replays/` 目录，原回放不会被覆盖
             - `SHA256SUMS.txt` 可用于校验下载文件完整性
 
