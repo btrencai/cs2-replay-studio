@@ -90,7 +90,7 @@ impl ObserveState {
 
         let team = side(schema, store, d.e_idx);
         let is_pawn = cname == PAWN;
-        if (team == 2 || team == 3) && (is_pawn || original(schema, e) == user) {
+        if (team == 2 || team == 3) && (is_pawn || original_matches(schema, e, user)) {
             a.own.insert((team as u8, id as u16));
             let attrs = crate::loadout::attributes::read_attributes(
                 schema,

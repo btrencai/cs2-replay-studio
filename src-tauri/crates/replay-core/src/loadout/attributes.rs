@@ -38,9 +38,6 @@ pub fn read_attributes(schema: &Schema, e: &Entity, path: &str) -> Vec<ItemAttri
     for i in 0..n {
         let pre = format!("{path}.{i:04}.");
         let id = num(schema, e, &format!("{pre}m_iAttributeDefinitionIndex"));
-        if id < 0 {
-            return Vec::new();
-        }
         let x = read_f32(schema, e, &format!("{pre}m_iRawValue32")).unwrap_or(0.0);
         let y = read_f32(schema, e, &format!("{pre}m_flInitialValue")).unwrap_or(0.0);
         let refund = num(schema, e, &format!("{pre}m_nRefundableCurrency")) as i32;
@@ -53,7 +50,39 @@ pub fn read_attributes(schema: &Schema, e: &Entity, path: &str) -> Vec<ItemAttri
             bonus,
         });
     }
+    if out.iter().any(|a| a.id < 0) {
+        recover_missing_attribute_ids(&mut out);
+    }
     out
+}
+
+/// `CWeaponM4A1` (M4A4) omits `m_iAttributeDefinitionIndex` for the leading
+/// paint-kit / seed / wear entries and some sticker-id entries. Recover the
+/// standard ordering when those ids are missing (values still arrive).
+fn recover_missing_attribute_ids(out: &mut [ItemAttribute]) {
+    for j in 0..3.min(out.len()) {
+        if out[j].id < 0 {
+            out[j].id = [6, 7, 8][j];
+        }
+    }
+    let mut used: Vec<i32> = out
+        .iter()
+        .filter(|a| (113..=136).contains(&a.id))
+        .map(|a| a.id)
+        .collect();
+    for a in out.iter_mut().skip(3) {
+        if a.id >= 0 {
+            continue;
+        }
+        let bits = a.raw.to_bits();
+        if bits == 0 || bits > 100_000 {
+            continue;
+        }
+        if let Some(slot) = (0..5).find(|s| !used.contains(&(113 + 4 * *s as i32))) {
+            a.id = 113 + 4 * slot as i32;
+            used.push(a.id);
+        }
+    }
 }
 
 /// Go `stickerAttribute(id)`.
@@ -213,5 +242,29 @@ mod tests {
     fn worn_skin_returns_none_without_skin_attributes() {
         assert!(worn_skin(&[]).is_none());
         assert!(worn_skin(&[uniform_attribute(1, 1.0)]).is_none());
+    }
+
+    #[test]
+    fn recovers_missing_m4a4_attribute_ids() {
+        let mut attrs = vec![
+            uniform_attribute(-1, 1266.0),
+            uniform_attribute(-1, 648.0039),
+            uniform_attribute(-1, 0.08435818),
+            uniform_attribute(-1, f32::from_bits(8546)),
+            uniform_attribute(-1, f32::from_bits(8534)),
+            uniform_attribute(-1, f32::from_bits(8538)),
+            uniform_attribute(-1, f32::from_bits(6688)),
+            uniform_attribute(129, f32::from_bits(6676)),
+        ];
+        recover_missing_attribute_ids(&mut attrs);
+        assert_eq!(
+            attrs.iter().map(|a| a.id).collect::<Vec<_>>(),
+            [6, 7, 8, 113, 117, 121, 125, 129]
+        );
+        let w = worn_skin(&attrs).expect("M4A4 skin");
+        assert_eq!(w.kit, 1266);
+        assert_eq!(w.stickers.len(), 5);
+        assert_eq!(w.stickers[0].id, 8546);
+        assert_eq!(w.stickers[4].id, 6676);
     }
 }

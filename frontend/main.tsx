@@ -252,57 +252,46 @@ function App() {
             players: [
               {
                 id,
-                name: "预览玩家",
+                name: "renca1",
                 own: {
-                  2: [7, 42, 5030, 4, 17],
-                  3: [60, 42, 5030, 1, 34],
+                  2: [4, 7, 515, 5030],
+                  3: [16, 61, 515, 5030],
                 },
                 skins: {
                   2: {
+                    4: { kit: 3, seed: 442.3866, wear: 0.035745036, stickers: [] },
                     7: {
                       kit: 639,
-                      seed: 384.39078,
-                      wear: 0.19970278,
+                      seed: 345,
+                      wear: 0.09489458,
                       stickers: [
-                        { slot: 0, id: 4685, wear: 0, rotation: 0 },
-                        { slot: 1, id: 4685, wear: 0, rotation: 0 },
+                        { slot: 0, id: 5473, wear: 0, rotation: 0 },
+                        { slot: 1, id: 5472, wear: 0, rotation: 0 },
+                        { slot: 2, id: 5464, wear: 0, rotation: 0 },
+                        { slot: 3, id: 5283, wear: 0.8851126, rotation: 0 },
                       ],
                     },
-                    4: {
-                      kit: 1450,
-                      seed: 801.691,
-                      wear: 0.32555208,
-                      stickers: [],
-                    },
-                    5030: {
-                      kit: 10075,
-                      seed: 519,
-                      wear: 0.17338923,
-                      stickers: [],
-                    },
+                    515: { kit: 1110, seed: 45, wear: 0.118632555, stickers: [] },
                   },
                   3: {
-                    60: {
-                      kit: 1166,
-                      seed: 419,
-                      wear: 0.02,
-                      stickers: [],
-                    },
-                    1: { kit: 962, seed: 344, wear: 0.01, stickers: [] },
-                    34: { kit: 1134, seed: 107, wear: 0.01, stickers: [] },
-                    5030: {
-                      kit: 10075,
-                      seed: 519,
-                      wear: 0.17338923,
-                      stickers: [],
-                    },
+                    16: { kit: 1266, seed: 272.5517, wear: 0.12918788, stickers: [] },
+                    61: { kit: 1431, seed: 991.7432, wear: 0.12735364, stickers: [] },
+                    515: { kit: 1110, seed: 45, wear: 0.118632555, stickers: [] },
                   },
                 },
               },
             ],
           },
         });
-        replace((s) => ({ ...s, preferredPlayer: id }));
+        const previewSide =
+          new URLSearchParams(location.search).get("side") === "3"
+            ? 3
+            : undefined;
+        replace((s) => ({
+          ...s,
+          preferredPlayer: id,
+          ...(previewSide ? { side: previewSide } : {}),
+        }));
       }
       return;
     }

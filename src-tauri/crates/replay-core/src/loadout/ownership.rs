@@ -137,6 +137,23 @@ pub fn original(schema: &Schema, e: &crate::entity::state::Entity) -> i64 {
     (hi << 32) | (lo & 0xffffffff)
 }
 
+/// Whether `user` is the original owner of `e`.
+///
+/// Some weapon classes (e.g. `CWeaponM4A1` / M4A4) do not expose
+/// `m_OriginalOwnerXuidHigh` (num returns -1), but its Low field still equals
+/// the Steam ID's low 32 bits. Accept that form instead of dropping the gun.
+pub fn original_matches(schema: &Schema, e: &crate::entity::state::Entity, user: i64) -> bool {
+    let lo = num(schema, e, "m_OriginalOwnerXuidLow");
+    if lo < 0 {
+        return false;
+    }
+    let hi = num(schema, e, "m_OriginalOwnerXuidHigh");
+    if hi >= 0 {
+        return ((hi << 32) | (lo & 0xffffffff)) == user;
+    }
+    (lo as u32 as i64) == (user as u32 as i64)
+}
+
 /// Go `isKnife(id)`.
 pub fn is_knife(id: i32) -> bool {
     id == 42 || id == 59 || (500..530).contains(&id)

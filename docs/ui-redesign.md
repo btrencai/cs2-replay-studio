@@ -106,5 +106,6 @@
 - **数据链路**：replay-core `WornSkin` / `attributes::worn_skin` → `observe::Inventory.skins` → `types::Player.skins` → codec serde → 前端 `WornSkin` / `wornSkin(player, side, key)`。
 - **UI**：涂装画廊标题下显示「本场皮肤 · 磨损 · 模板 · 印花数」，对应涂装卡片带「本场」标；右侧「本场装备」卡片显示并支持「套用本场皮肤」。侧栏装备行带「本场」标，默认筛选「本场自有」。
 - **T / CT 分开**：切换阵营时按 `player.skins[side]` 取对应阵营的皮肤；若当前选中的装备不属于该阵营，自动选中该阵营第一件自有装备。玩家选择列表按 T、CT 各自显示装备数与皮肤数，不跨阵营合计。
+- **M4A4 修复**：`CWeaponM4A1` 的 `m_OriginalOwnerXuidHigh` 为 -1，且前几条 `m_iAttributeDefinitionIndex` 为空——旧判定把 M4A4 当作非自有、并读不到皮肤。新增 `original_matches` 的低 32 位回退与缺失属性 id 顺序恢复后，renca1 的 CT M4A4（kit 1266 / seed 272.55 / wear 0.1292）可显示也可修改。示例 demo 现读到 10 名玩家共 57 条本场皮肤。
 - **截图**：`ui-worn-skins.png`（T 匪方）、`ui-worn-skins-ct.png`（CT 警方）。
 - **性能**：`docs/performance-report.md`（把重复的整包回读合并进同一次 walk：导入 44.9→15.4 s，导出 80.3→44.6 s）。

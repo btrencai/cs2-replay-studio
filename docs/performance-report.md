@@ -42,5 +42,5 @@
 如需继续加速可再查其 traced 解码分配。
 
 验证：`cargo test --workspace` 全过；在示例 demo 上 `session_smoke`、
-`verify_changes` 的 ignored 用例全过，`inspect_skins` 读到 10 名玩家共 54 条
+`verify_changes` 的 ignored 用例全过，`inspect_skins` 读到 10 名玩家共 57 条
 本场皮肤（`WornSkin { kit, seed, wear, stickers }`）。

@@ -179,8 +179,9 @@ pub fn weapon_edit(
     }
     let slot = (side(schema, store, e_idx), id);
     let enabled = ws.palette.get(&slot).cloned();
-    let active =
-        enabled.is_some() && original(schema, e) == ws.me && who(schema, store, e_idx) == ws.me;
+    let active = enabled.is_some()
+        && original_matches(schema, e, ws.me)
+        && who(schema, store, e_idx) == ws.me;
     let prev = ws.playing.get(&e_idx).cloned();
     let mut was = prev.is_some();
     if full_snapshot || created {
