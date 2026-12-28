@@ -84,3 +84,5 @@
 - **字体/布局**：字体栈加 Segoe UI Variable Display、字号略降（--base/--small）、字距行高统一、stage 标题缩小。
 - **空状态**：未导入回放时不显示三栏与编辑设置，中心显示 `Welcome` 卡片（大 Logo / 映彩 / 一句说明 / 「选择回放文件」主按钮 / 拖放与 Ctrl+O 提示 / 三条简述）。`match` 为空时 header 只留品牌、主题和窗口控制。
 - 截图：`ui-redesign-welcome.png`（新空状态，含窗口控制）。
+
+- 实机窗口截图：`ui-redesign-window.png`（自定义标题栏 + 窗口控制 + 欢迎页，1576×1049）。

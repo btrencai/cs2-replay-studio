@@ -452,7 +452,7 @@ function App() {
           <ShieldCheck />
           仅修改自有装备 · 跳过捡枪
         </span>
-        {!icons && native && (
+        {match && !icons && native && (
           <span
             className="no-icons"
             title="可通过 CS2_GAME_DIR 指定 game/csgo 文件夹"
