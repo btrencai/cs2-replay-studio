@@ -109,3 +109,11 @@
 - **M4A4 修复**：`CWeaponM4A1` 的 `m_OriginalOwnerXuidHigh` 为 -1，且前几条 `m_iAttributeDefinitionIndex` 为空——旧判定把 M4A4 当作非自有、并读不到皮肤。新增 `original_matches` 的低 32 位回退与缺失属性 id 顺序恢复后，renca1 的 CT M4A4（kit 1266 / seed 272.55 / wear 0.1292）可显示也可修改。示例 demo 现读到 10 名玩家共 57 条本场皮肤。
 - **截图**：`ui-worn-skins.png`（T 匪方）、`ui-worn-skins-ct.png`（CT 警方）。
 - **性能**：`docs/performance-report.md`（把重复的整包回读合并进同一次 walk：导入 44.9→15.4 s，导出 80.3→44.6 s）。
+
+## 十二、round 7 · 简化交互：只看本场装备，点一把改一把
+
+- **导入后直接看本场**：不再先弹玩家选择弹窗，也不显示全量装备库/搜索/筛选/三栏编辑器；直接显示当前玩家（默认首个，顶部可换）的「本场装备」总览。
+- **T / CT 并排**：匪方、警方两栏同时列出该玩家自己在这场的配枪（如 CT 的 M4A4、USP-S；T 的 AK-47、格洛克），每行显示本场实际皮肤名、磨损、模板、印花数；没有皮肤数据的显示原皮。
+- **简化改皮肤**：点任意一行进入该武器的皮肤页——顶部显示“本场原皮肤”且当前皮肤自动选中（`pickLoadout` 预填实际 worn skin），点一个皮肤卡片即替换，`返回本场装备`回到总览；没有搜索、收藏、筛选、磨损/模板/印花设置面板。
+- **实现**：`frontend/simple.tsx` 的 `LoadoutBoard` / `SkinPicker`；`frontend/main.tsx` 用 `picking` 切换两步；`frontend/simple.test.js` 验证两栏只列各阵营自有装备。
+- **截图**：`ui-loadout-board.png`（T/CT 并排总览）、`ui-loadout-picker.png`（CT M4A4 的简化皮肤页）。
