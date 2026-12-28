@@ -43,3 +43,29 @@ fn bit_reader_reads_lsb_first_and_reports_overrun() {
     assert_eq!(r.remaining_bits(), 0);
     assert_eq!(r.read_bits(1), None);
 }
+
+#[test]
+fn selection_defaults_to_keep_and_stickers_policy_round_trip() {
+    use replay_core::{Edit, Selection, Sticker, StickerPolicy};
+    let s = Selection::default();
+    assert_eq!(s.stickers, StickerPolicy::Keep);
+    assert!(s.body <= 0);
+    let e = Edit {
+        team: 2,
+        item: 7,
+        selection: Selection {
+            stickers: StickerPolicy::Replace(vec![Sticker {
+                slot: 4,
+                id: 4963,
+                wear: 0.1,
+                rotation: -36.0,
+            }]),
+            ..Default::default()
+        },
+    };
+    assert_eq!(e.team, replay_core::TEAM_T);
+    match &e.selection.stickers {
+        StickerPolicy::Replace(v) => assert_eq!(v.len(), 1),
+        _ => panic!("expected Replace"),
+    }
+}

@@ -16,5 +16,8 @@ pub mod types;
 pub mod wire;
 
 pub use error::{ReplayError, Stage};
-pub use session::ReplaySession;
-pub use types::{Player, Progress, ReplayInfo, SteamId};
+pub use session::{ReplaySession, VerifiedDemo};
+pub use types::{
+    Edit, Player, Progress, ReplayInfo, Selection, SteamId, Sticker, StickerPolicy, GLOVES_SLOT,
+    KNIFE_SLOT, TEAM_CT, TEAM_T,
+};

@@ -56,3 +56,46 @@ pub const TEAM_CT: u8 = 3;
 pub const KNIFE_SLOT: u16 = 42;
 /// Gloves slot.
 pub const GLOVES_SLOT: u16 = 5030;
+
+/// A sticker placed in one of the up-to-five slots of a weapon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sticker {
+    pub slot: u8,
+    pub id: u32,
+    pub wear: f32,
+    pub rotation: f32,
+}
+
+/// Explicit sticker policy: `Keep` = null, `Clear` = [], `Replace` = non-empty list.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum StickerPolicy {
+    /// Preserve every sticker attribute from the replay.
+    #[default]
+    Keep,
+    /// Remove all stickers.
+    Clear,
+    /// Use a custom list of stickers.
+    Replace(Vec<Sticker>),
+}
+
+/// The per-item appearance selection. Mirrors the Go `st.Selection` struct.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Selection {
+    pub kit: i32,
+    pub seed: i32,
+    /// Negative means "do not change".
+    pub body: i32,
+    pub wear: f32,
+    pub model: i32,
+    pub resource: u64,
+    pub subclass: u32,
+    pub stickers: StickerPolicy,
+}
+
+/// One edit request: a team + the item slot it applies to, plus the selection.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Edit {
+    pub team: u8,
+    pub item: u16,
+    pub selection: Selection,
+}

@@ -10,6 +10,9 @@ prost = "0.14"
 snap = "1.1"
 sha2 = "0.10"
 
+[build-dependencies]
+prost-build = "0.14"
+
 # Stage 1 skeleton: these deps are declared for stage 2 and not called yet.
 [lints.cargo]
 unused_dependencies = "allow"

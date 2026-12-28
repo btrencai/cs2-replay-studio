@@ -4,7 +4,14 @@
 
 use crate::error::{ReplayError, Result, Stage};
 use crate::limits;
-use crate::types::{Progress, ReplayInfo};
+use crate::types::{Edit, Progress, ReplayInfo, SteamId};
+
+/// A candidate demo that passed in-process verification. Constructible only
+/// through the verified path (stage 5/6).
+#[derive(Debug, Clone)]
+pub struct VerifiedDemo {
+    pub bytes: Vec<u8>,
+}
 
 /// A validated replay session. Holds the source bytes read-only.
 pub struct ReplaySession {
@@ -37,5 +44,16 @@ impl ReplaySession {
 
     pub fn source(&self) -> &[u8] {
         &self.source
+    }
+
+    /// Render the given edits for `player` and return a verified candidate.
+    /// Stage 5 fills this in; for now it is a stub.
+    pub fn render(
+        &self,
+        _player: SteamId,
+        _edits: &[Edit],
+        _progress: &mut dyn FnMut(Progress),
+    ) -> Result<VerifiedDemo> {
+        Err(ReplayError::new(Stage::Rewrite, "写入在阶段 5 实现"))
     }
 }

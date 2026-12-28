@@ -2,6 +2,12 @@
 //!
 //! Stage 1 skeleton only; implementations land in stage 2.
 
+/// prost-built protobuf bindings generated from `proto/replay.proto`.
+#[allow(dead_code, clippy::all)]
+mod generated;
+
+pub use generated::*;
+
 /// Bit reader over an in-memory slice (to be implemented in stage 2).
 pub struct BitReader<'a> {
     data: &'a [u8],
