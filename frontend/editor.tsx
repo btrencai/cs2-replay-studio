@@ -88,8 +88,13 @@ export function Sidebar({
         <button
           className="group"
           aria-expanded={shown}
+          aria-label={`${group}，${items.length} 项装备`}
+          title={query ? "退出搜索并返回分组" : shown ? "折叠分组" : "展开分组"}
           onClick={() => {
-            if (query) find("");
+            if (query) {
+              find("");
+              return;
+            }
             toggle(
               shown
                 ? [...collapsed, group]
@@ -97,7 +102,10 @@ export function Sidebar({
             );
           }}
         >
-          {group}
+          <span>
+            {group}
+            <small>{items.length}</small>
+          </span>
           <ChevronDown />
         </button>
         {shown &&
@@ -130,7 +138,12 @@ export function Sidebar({
                   <small>{p.keep ? "保留原皮肤" : s.cn}</small>
                 </span>
                 {player && owned(player, side, key) && (
-                  <span className="owns" aria-label="本场自有" />
+                  <span
+                    className="owns"
+                    role="img"
+                    aria-label="本场自有"
+                    title="本场自有"
+                  />
                 )}
               </button>
             );
@@ -159,14 +172,20 @@ export function Sidebar({
           <button
             className={"square " + (filter ? "active" : "")}
             title={"筛选 · " + filters[filter]}
-            aria-label="筛选装备"
+            aria-label={"筛选装备，当前为" + filters[filter]}
+            aria-haspopup="dialog"
+            aria-pressed={!!filter}
             onClick={() => open(true)}
           >
             <SlidersHorizontal />
           </button>
         </div>
         {!!filter && (
-          <button onClick={() => setFilter(0)} className="text filter-text">
+          <button
+            onClick={() => setFilter(0)}
+            className="text filter-text"
+            aria-label="清除装备筛选"
+          >
             {filters[filter]} · 显示全部
           </button>
         )}
@@ -175,7 +194,7 @@ export function Sidebar({
         {list.some(Boolean) ? (
           list
         ) : (
-          <div className="empty">
+          <div className="empty" role="status">
             <p>没有匹配的装备</p>
             <button
               className="text"
@@ -196,6 +215,7 @@ export function Sidebar({
               key={i}
               disabled={!player && i === 1}
               className="option"
+              aria-pressed={i === filter}
               onClick={() => {
                 setFilter(i);
                 open(false);
@@ -288,7 +308,9 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
         ) : (
           <h2>选择涂装</h2>
         )}
-        <span className="count">{options.length}</span>
+        <span className="count" aria-live="polite" aria-atomic="true">
+          {options.length} 款
+        </span>
         <SearchBox hint="搜索名称或编号" value={query} change={setQuery} />
         <button
           className={"square " + (fav ? "favorite" : "")}
@@ -309,6 +331,7 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
               <button
                 className="paint"
                 aria-pressed={active}
+                aria-label={`${x.cn}，编号 ${x.id}${active ? "，已选择" : ""}`}
                 title={(x.group ? x.group + " · " : "") + x.en + " · #" + x.id}
                 onClick={() => update(selectKit(item, x))}
               >
@@ -320,7 +343,7 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
                   <small>#{x.id}</small>
                 </span>
                 {active && (
-                  <span className="check">
+                  <span className="check" aria-hidden="true">
                     <Check />
                   </span>
                 )}
@@ -337,7 +360,7 @@ export function Gallery({ item, update, favorites, star, has }: GalleryProps) {
           );
         })}
         {!options.length && (
-          <div className="empty">
+          <div className="empty" role="status">
             <p>
               {fav
                 ? "没有符合条件的收藏，点击涂装上的星标添加。"
@@ -399,6 +422,7 @@ export function Inspector({ item, team, side, update, copy }: InspectorProps) {
           <button
             className="push subtle"
             title="重置当前装备的涂装、磨损、模板和印花"
+            aria-label={`重置 ${s.cn} 的外观设置`}
             onClick={() => update(standard(guns[item.id]))}
           >
             <RotateCcw />
@@ -412,6 +436,7 @@ export function Inspector({ item, team, side, update, copy }: InspectorProps) {
             id="keep"
             role="switch"
             aria-checked={item.keep}
+            aria-label="保留原皮肤"
             onClick={() => change({ keep: !item.keep })}
           >
             <span />

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
@@ -49,6 +49,7 @@ export function Players({
           <button
             key={p.id}
             className={"option " + (p.id === selected?.id ? "picked" : "")}
+            aria-pressed={p.id === selected?.id}
             onClick={() => select(p)}
           >
             <UserRound />
@@ -85,16 +86,24 @@ export function SavePlan({
           if (name.trim()) store(name.trim());
         }}
       >
+        <div className="form-label">
+          <label htmlFor="plan-name">配置名称</label>
+          <span className="subtle">{name.length} / 42</span>
+        </div>
         <input
+          id="plan-name"
           className="name"
           autoFocus
+          data-autofocus="true"
+          autoComplete="off"
+          required
           placeholder="输入配置名称"
           aria-label="配置名称"
           value={name}
           maxLength={42}
           onChange={(e) => rename(e.target.value)}
         />
-        <p className="hint">
+        <p className={"hint" + (exists ? " overwrite-hint" : "")}>
           {exists
             ? "已有同名配置，继续将替换原配置。"
             : "保存双方的全部装备、印花和外观参数，其他回放也可以使用。"}
@@ -136,41 +145,75 @@ export function Library({
 }: LibraryProps & Close) {
   const [removeName, confirm] = useState("");
   const [error, warn] = useState("");
-  const [pending, wait] = useState(false);
+  const [pending, wait] = useState<"load" | "share" | null>(null);
+  const operation = useRef(0);
+  const deleteButtons = useRef<Record<string, HTMLButtonElement | null>>({});
+  const listTitle = useRef<HTMLHeadingElement>(null);
   const { side, draft, saved } = state;
   const target = other(side);
+  useEffect(
+    () => () => {
+      operation.current += 1;
+    },
+    [],
+  );
+  function cancelRemove(name: string) {
+    confirm("");
+    requestAnimationFrame(() => deleteButtons.current[name]?.focus());
+  }
+  function confirmRemove(name: string, index: number) {
+    const remaining = saved.filter((x) => x.name !== name);
+    const next = remaining[Math.min(index, remaining.length - 1)]?.name;
+    remove(name);
+    confirm("");
+    requestAnimationFrame(() => {
+      if (next) deleteButtons.current[next]?.focus();
+      else listTitle.current?.focus();
+    });
+  }
   async function load() {
+    if (pending) return;
+    const id = ++operation.current;
     try {
-      wait(true);
+      wait("load");
+      warn("");
       const raw = await invoke<unknown>("load_plan");
-      if (raw) apply(readPlan(raw), "已导入配置");
+      if (id === operation.current && raw) apply(readPlan(raw), "已导入配置");
     } catch (e) {
-      warn(String(e));
+      if (id === operation.current)
+        warn(e instanceof Error ? e.message : String(e));
     } finally {
-      wait(false);
+      if (id === operation.current) wait(null);
     }
   }
   async function share() {
+    if (pending) return;
+    const id = ++operation.current;
     try {
-      wait(true);
-      result(
-        await invoke<string>("share_plan", { name: "loadout", plan: draft }),
-      );
+      wait("share");
+      warn("");
+      const file = await invoke<string>("share_plan", {
+        name: "loadout",
+        plan: draft,
+      });
+      if (id === operation.current) result(file);
     } catch (e) {
-      warn(String(e));
+      if (id === operation.current)
+        warn(e instanceof Error ? e.message : String(e));
     } finally {
-      wait(false);
+      if (id === operation.current) wait(null);
     }
   }
   return (
     <Modal title="配置库" close={close} styleName="library">
-      <div className="library-body scroll">
+      <div className="library-body scroll" aria-busy={!!pending}>
         <h3>快捷方案</h3>
         <div className="presets">
           {styles.map(([label, style]) => (
             <button
               className="btn"
               key={style}
+              disabled={!!pending}
               onClick={() => apply(preset(style), "已应用「" + label + "」")}
             >
               <i className={"swatch " + style} />
@@ -179,38 +222,48 @@ export function Library({
           ))}
         </div>
         <div className="library-title line">
-          <h3>
+          <h3 ref={listTitle} tabIndex={-1}>
             我的配置 <span className="count">{saved.length}</span>
           </h3>
-          <button className="text push" onClick={folder}>
+          <button className="text push" disabled={!!pending} onClick={folder}>
             <FolderOpen />
             配置目录
           </button>
         </div>
         {!saved.length && (
-          <p className="hint">
-            点击「保存配置」或按 Ctrl + S，为当前搭配命名。
-          </p>
+          <div className="library-empty">
+            <Save />
+            <strong>还没有保存的配置</strong>
+            <p className="hint">按 Ctrl + S，为当前搭配命名并保存在这里。</p>
+          </div>
         )}
-        {saved.map((s) => (
+        {saved.map((s, index) => (
           <div className="option" key={s.name}>
             <span>
               <strong>{s.name}</strong>
               <small>
-                {new Date(s.updated).toLocaleString("zh-CN", { hour12: false })}
+                <time dateTime={new Date(s.updated).toISOString()}>
+                  {new Date(s.updated).toLocaleString("zh-CN", {
+                    hour12: false,
+                  })}
+                </time>
               </small>
             </span>
             {removeName === s.name ? (
               <>
-                <button className="text push" onClick={() => confirm("")}>
+                <button
+                  className="text push"
+                  disabled={!!pending}
+                  onClick={() => cancelRemove(s.name)}
+                >
                   取消
                 </button>
                 <button
                   className="text danger"
-                  onClick={() => {
-                    remove(s.name);
-                    confirm("");
-                  }}
+                  aria-label={"确认删除 " + s.name}
+                  autoFocus
+                  disabled={!!pending}
+                  onClick={() => confirmRemove(s.name, index)}
                 >
                   确认删除
                 </button>
@@ -219,6 +272,8 @@ export function Library({
               <>
                 <button
                   className="btn push"
+                  aria-label={"读取配置 " + s.name}
+                  disabled={!!pending}
                   onClick={() => apply(s.plan, "已读取「" + s.name + "」")}
                 >
                   读取
@@ -226,6 +281,10 @@ export function Library({
                 <button
                   className="icon"
                   aria-label={"删除 " + s.name}
+                  disabled={!!pending}
+                  ref={(element) => {
+                    deleteButtons.current[s.name] = element;
+                  }}
                   onClick={() => confirm(s.name)}
                 >
                   <Trash2 />
@@ -240,6 +299,7 @@ export function Library({
         <div className="presets">
           <button
             className="btn"
+            disabled={!!pending}
             onClick={() =>
               apply(setTeam(draft, target, draft.teams[side]), "已复制全部装备")
             }
@@ -249,6 +309,7 @@ export function Library({
           </button>
           <button
             className="btn"
+            disabled={!!pending}
             onClick={() =>
               apply(
                 setTeam(draft, side, preset("keep").teams[side]),
@@ -263,16 +324,20 @@ export function Library({
           切换方案会更新双方草稿，按 Ctrl + Z
           可撤销。导入旧版方案时，两边使用相同配置。
         </p>
-        {error && <p className="danger">{error}</p>}
+        {error && (
+          <p className="danger" role="alert">
+            {error}
+          </p>
+        )}
       </div>
       <div className="actions">
-        <button className="btn" disabled={pending} onClick={load}>
+        <button className="btn" disabled={!!pending} onClick={load}>
           <FileUp />
-          导入 JSON
+          {pending === "load" ? "导入中…" : "导入 JSON"}
         </button>
-        <button className="btn primary" disabled={pending} onClick={share}>
+        <button className="btn primary" disabled={!!pending} onClick={share}>
           <Download />
-          导出当前配置
+          {pending === "share" ? "导出中…" : "导出当前配置"}
         </button>
       </div>
     </Modal>
@@ -284,19 +349,23 @@ export function Result({
   close,
   folder,
 }: { result: Exported; folder: () => void } & Close) {
-  const isDemo = !!result.count;
+  const isDemo = result.count !== undefined;
   const command = isDemo ? 'playdemo "' + result.file + '"' : result.file;
   const [label, set] = useState(isDemo ? "复制播放命令" : "复制路径");
   return (
     <Modal title={isDemo ? "已导出 DEM" : "已导出配置"} close={close}>
-      <div className="line success">
+      <div className="line success" role="status">
         <CheckCircle2 />
         {isDemo
           ? "已回读校验，处理了 " + result.count + " 项阵营装备。"
           : "可在配置库中导入此文件。"}
       </div>
-      <code
+      <button
+        type="button"
         className="command"
+        title="点击全选"
+        aria-label={isDemo ? "全选播放命令" : "全选文件路径"}
+        aria-description={command}
         onClick={(e) => {
           const r = document.createRange();
           r.selectNodeContents(e.currentTarget);
@@ -304,8 +373,8 @@ export function Result({
           window.getSelection()?.addRange(r);
         }}
       >
-        {command}
-      </code>
+        <code>{command}</code>
+      </button>
       {isDemo && (
         <p className="hint">
           可在 CS2 控制台粘贴上方命令。配套的同名 JSON 已保存，原回放保持不变。
@@ -328,7 +397,7 @@ export function Result({
           }}
         >
           <Copy />
-          {label}
+          <span aria-live="polite">{label}</span>
         </button>
       </div>
     </Modal>

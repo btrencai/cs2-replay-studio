@@ -12,10 +12,24 @@ function stickerList() {
 }
 function useRows(enabled: boolean) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (enabled) stickerList().then(setRows);
+    if (!enabled) return;
+    let active = true;
+    setFailed(false);
+    stickerList()
+      .then((value) => {
+        if (active) setRows(value);
+      })
+      .catch(() => {
+        data = undefined;
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+    };
   }, [enabled]);
-  return rows;
+  return { rows, failed };
 }
 function concise(s: string) {
   return s
@@ -35,7 +49,7 @@ function StickerPicker({
   onSave: (s: Sticker) => void;
   close: () => void;
 }) {
-  const rows = useRows(true);
+  const { rows, failed } = useRows(true);
   const [query, setQuery] = useState("");
   const [visible, setVisible] = useState(60);
   const [choice, select] = useState<Sticker>(
@@ -58,11 +72,17 @@ function StickerPicker({
           setVisible(60);
         }}
       />
-      <div key={q} className="sticker-gallery scroll">
+      <div
+        key={q}
+        className="sticker-gallery scroll"
+        aria-busy={!rows.length && !failed}
+      >
         {options.slice(0, visible).map(([id, cn, en]) => (
           <button
             key={id}
             className={choice.id === id ? "picked" : ""}
+            aria-pressed={choice.id === id}
+            aria-label={`${cn}，编号 ${id}`}
             title={cn + " · #" + id + "  " + en}
             onClick={() => select({ ...choice, id })}
           >
@@ -76,8 +96,12 @@ function StickerPicker({
           </button>
         )}
         {!options.length && (
-          <p className="empty">
-            {rows.length ? "没有匹配的印花" : "正在读取印花目录…"}
+          <p className="empty" role={failed ? "alert" : "status"}>
+            {failed
+              ? "印花目录读取失败，请关闭后重试。"
+              : rows.length
+                ? "没有匹配的印花"
+                : "正在读取印花目录…"}
           </p>
         )}
       </div>
@@ -157,7 +181,7 @@ export function Stickers({
   update: (items: Sticker[] | null) => void;
 }) {
   const [slot, edit] = useState<number | null>(null);
-  const rows = useRows(!!items?.length);
+  const { rows } = useRows(!!items?.length);
   const list = items ?? [];
   const remove = (s: number) => list.filter((x) => x.slot !== s);
   return (
