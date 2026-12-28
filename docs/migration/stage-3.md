@@ -9,6 +9,16 @@
   encode zero、整数编码、乘数表、quantize、decode）。
 - 测试：`tests/quantized.rs` 3 个 + `field_type` 单元测试 1 个，通过。
 
+## 已完成（entity 层第一块）
+
+- `entity/huffman.rs`：Go `huffman.go` 的移植。40 个 op 权重表 → 建树（等权时
+  value 大的优先，与 Go container/heap 的 Less 一致）→ 前序压平为 `HuffNode` →
+  10 位 peek LUT（`FPHUFF_LEAF_MARKER|~op` / consumed）。
+- `entity/field_path.rs`：Go `field_path.go` 的 40 个字段路径操作全部移植
+  （`apply(op, r, fp)`），`read_field_paths` 用 peek LUT + per-bit walk 解码，
+  `FieldPath` 含 `path: [i32;7]`、`last`、`done`。
+- 测试：`tests/huffman_path.rs` 2 个（40 叶、LUT 全填充），通过。
+
 ## 待做（阶段 3 主体）
 
 - [ ] `schema/field.rs`：`field` 模型、polyTypes、polySerializerID、`setModel` 分支
