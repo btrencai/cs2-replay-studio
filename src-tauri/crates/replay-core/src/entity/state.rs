@@ -354,3 +354,104 @@ pub fn on_packet_entities(
     }
     Ok(spans)
 }
+
+/// Result of a write-mode traced `on_packet_entities` decode.
+pub struct TracedPacketDecode {
+    pub spans: Vec<FieldSpan>,
+    pub end_ent_bits: i64,
+    /// one per tap-watched block (Go `pathsNow`)
+    pub deltas: Vec<crate::rewrite::apply::WriteDelta>,
+}
+
+/// Traced variant of `on_packet_entities` for the write path: same loop plus
+/// capture of per-field bit ranges; tap-watched blocks become WriteDeltas.
+pub fn on_packet_entities_traced(
+    schema: &Schema,
+    store: &mut EntityStore,
+    m: &crate::wire::CsvcMsgPacketEntities,
+    pvs: bool,
+) -> Result<TracedPacketDecode, String> {
+    use crate::loadout::observe::{watch, watched_class};
+    let data = m.entity_data.clone().unwrap_or_default();
+    let entries = m.updated_entries.unwrap_or(0);
+    let mut r = Reader::new(&data);
+    let mut spans: Vec<FieldSpan> = Vec::new();
+    let mut deltas: Vec<crate::rewrite::apply::WriteDelta> = Vec::new();
+    let mut index: i32 = -1;
+
+    let accept = |schema: &Schema,
+                  store: &EntityStore,
+                  e_idx: i32,
+                  created: bool,
+                  paths: &Vec<Vec<i32>>,
+                  vals: Vec<crate::rewrite::delta::VLog>,
+                  span: &FieldSpan|
+     -> Option<crate::rewrite::apply::WriteDelta> {
+        let e = store.entities.get(&e_idx)?;
+        let cname = crate::loadout::ownership::e_class_name(schema, e);
+        if !watched_class(cname) {
+            return None;
+        }
+        if !watch(schema, e, paths, created) {
+            return None;
+        }
+        let names = vals.iter().map(|v| v.name.clone()).collect();
+        Some(crate::rewrite::apply::WriteDelta {
+            e_idx,
+            created,
+            start: span.begin,
+            paths: paths.clone(),
+            names,
+            vals,
+            nbits: span.nbits,
+        })
+    };
+
+    for _ in 0..entries {
+        index += r.read_ubit_var().map_err(|e| e.to_string())? as i32 + 1;
+        let cmd = r.read_bits(2).map_err(|e| e.to_string())?;
+        if cmd == 2 {
+            let class_id = r
+                .read_bits(schema.class_id_size)
+                .map_err(|e| e.to_string())? as i32;
+            let serial = r.read_bits(17).map_err(|e| e.to_string())? as i32;
+            let _baseline_tag = r.read_var_uint32().map_err(|e| e.to_string())?;
+            read_creation(schema, store, index, serial, class_id)?;
+            let (span, paths, vals) = read_fields_traced(schema, store, index, &mut r)?;
+            if let Some(d) = accept(schema, store, index, true, &paths, vals, &span) {
+                deltas.push(d);
+            }
+            spans.push(span);
+            continue;
+        }
+        if cmd == 0 && pvs {
+            let skipped = r.read_bits(2).map_err(|e| e.to_string())? & 1 != 0;
+            if skipped {
+                continue;
+            }
+        }
+        if !store.entities.contains_key(&index) {
+            return Err(format!("unable to find existing entity {index}"));
+        }
+        match cmd {
+            0 => {
+                store.entities.get_mut(&index).unwrap().active = true;
+                let (span, paths, vals) = read_fields_traced(schema, store, index, &mut r)?;
+                if let Some(d) = accept(schema, store, index, false, &paths, vals, &span) {
+                    deltas.push(d);
+                }
+                spans.push(span);
+            }
+            1 => {}
+            3 => {
+                store.entities.get_mut(&index).unwrap().active = false;
+            }
+            _ => return Err("bad entity command".into()),
+        }
+    }
+    Ok(TracedPacketDecode {
+        spans,
+        end_ent_bits: r.bit_pos(),
+        deltas,
+    })
+}

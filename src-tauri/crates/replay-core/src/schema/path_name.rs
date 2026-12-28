@@ -21,8 +21,8 @@ impl Schema {
         ps: &[Option<SerializerId>],
     ) -> Option<Vec<i32>> {
         let s = &self.serializers[sid];
-        if let Some(&idx) = s.field_indexes.get(name) {
-            return Some(vec![idx as i32]);
+        if let Some(&pos) = s.field_indexes.get(name) {
+            return Some(vec![pos as i32]);
         }
 
         // Fields disambiguated with their sendNode contain dots in their own
@@ -32,9 +32,10 @@ impl Schema {
         while let Some(rel) = name[start..].find('.') {
             let dot = start + rel;
             let before = &name[..dot];
-            if let Some(&idx) = s.field_indexes.get(before) {
-                let mut path = vec![idx as i32];
-                if self.field_path_for_name_in_field(idx, &name[dot + 1..], ps, &mut path) {
+            if let Some(&pos) = s.field_indexes.get(before) {
+                let fid = s.fields[pos];
+                let mut path = vec![pos as i32];
+                if self.field_path_for_name_in_field(fid, &name[dot + 1..], ps, &mut path) {
                     return Some(path);
                 }
             }
