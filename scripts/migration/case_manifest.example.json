@@ -1,0 +1,24 @@
+{
+  "schema": "migration-cases-v1",
+  "note": "示例模板，不是真实样本。真实清单写 cases.local.json，留在本机，不进版本库。",
+  "cases": [
+    {
+      "id": "c001",
+      "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "map": "de_dust2",
+      "patch": 14201,
+      "player": "p01",
+      "config": {
+        "version": 3,
+        "teams": {
+          "2": {"knife": 507, "picks": {}},
+          "3": {"knife": 507, "picks": {}}
+        }
+      },
+      "expected": {
+        "outcome": "changed",
+        "note": "填写期望结果：changed / rejected，以及原因"
+      }
+    }
+  ]
+}
