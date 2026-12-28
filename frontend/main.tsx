@@ -283,6 +283,59 @@ function App() {
         </Button>
       </header>
       <div className="panes">
+        <nav className="rail" aria-label="快捷操作">
+          <button
+            className="rail-btn"
+            title="导入回放 (Ctrl + O)"
+            aria-label="导入回放"
+            onClick={() => open()}
+          >
+            <Folder />
+          </button>
+          <button
+            className="rail-btn"
+            title="配置库"
+            aria-label="配置库"
+            onClick={() => show("library")}
+          >
+            <Layers />
+          </button>
+          <button
+            className="rail-btn"
+            title="保存配置 (Ctrl + S)"
+            aria-label="保存配置"
+            onClick={() => show("save")}
+          >
+            <Save />
+          </button>
+          <span className="rail-space" />
+          {history.current.length > 0 && (
+            <button
+              className="rail-btn"
+              title="撤销 (Ctrl + Z)"
+              aria-label="撤销"
+              onClick={undo}
+            >
+              <Undo2 />
+            </button>
+          )}
+          <button
+            className="rail-btn"
+            title={theme === "dark" ? "切换亮色" : "切换暗色"}
+            aria-label="切换主题"
+            onClick={() => update({ theme: theme === "dark" ? "light" : "dark" })}
+          >
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </button>
+          <button
+            className="rail-btn"
+            title="打开回放目录"
+            aria-label="打开回放目录"
+            onClick={() => folder(false)}
+          >
+            <FolderOpen />
+          </button>
+        </nav>
         <Sidebar
           team={team}
           id={key}

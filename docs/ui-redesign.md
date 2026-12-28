@@ -47,12 +47,16 @@
 - `frontend/model.ts`：`initial().theme` → `light`。
 - `frontend/index.html`：首帧背景 `#F3F3F3`。
 - 截图：改版前 `ui-redesign-before.png`（原紫色深色）、改版后
-  `ui-redesign-after.png`（浅色简洁）、`ui-redesign-after-dark.png`（深色同款）。
+  `ui-redesign-after.png`（浅色简洁）、`ui-redesign-after-dark.png`（深色同款）、
+  `ui-redesign-after-rail.png`（含左侧图标 rail）。
+- round 2：`main.tsx` 增加左侧 icon rail（`nav.rail`，36×36 圆角按钮，复用现有
+  `open/show("library")/show("save")/undo/theme/folder(false)` 动作），
+  `clean.css` 的 `.panes` 改为 46px + 三栏；截图 `ui-redesign-after-rail.png`。
 - 验证：`bun run check`、`bun run test`（6 pass）、`bun run build` 均通过。
 
 ## 六、后续（未做）
 
-- 左侧图标窄栏（参考图的 icon rail）需改 DOM 结构，暂缓。
+- ~~左侧图标窄栏~~ 已做（round 2）。
 - 关于/设置弹窗的卡片化重构。
 - 可访问性对照度复核。
 

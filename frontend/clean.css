@@ -109,8 +109,39 @@ body {
 
 /* 三栏：各自成为一张圆角卡片，中间留出 12px 的页面底色 */
 .panes {
+  grid-template-columns: 46px clamp(210px, 19%, 320px) minmax(0, 1fr) clamp(300px, 25.5%, 450px);
   gap: 12px;
   padding: 12px;
+}
+/* 左侧图标窄栏（参考图的 icon rail；只放现有的快捷动作） */
+.rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+.rail-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: var(--dim);
+}
+.rail-btn:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
+.rail-btn svg {
+  width: 1.25em;
+  height: 1.25em;
+}
+.rail-space {
+  flex: 1;
+}
+@media (max-width: 1260px) {
+  .panes {
+    grid-template-columns: 46px clamp(196px, 20vw, 250px) minmax(0, 1fr) clamp(280px, 27.5vw, 330px);
+  }
 }
 .sidebar,
 .inspector,
