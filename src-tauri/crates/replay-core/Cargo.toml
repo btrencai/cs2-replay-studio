@@ -1,0 +1,15 @@
+[package]
+name = "replay-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure-Rust Source 2 demo reader/writer for CS2 Replay Studio"
+license = "MIT"
+
+[dependencies]
+prost = "0.14"
+snap = "1.1"
+sha2 = "0.10"
+
+[build-dependencies]
+prost-build = "0.14"
+

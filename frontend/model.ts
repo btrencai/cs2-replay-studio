@@ -136,7 +136,7 @@ export function initial(): Settings {
     version: 3,
     draft: preset(),
     side: 2,
-    theme: "dark",
+    theme: "light",
     saved: [],
     favorites: [],
   };

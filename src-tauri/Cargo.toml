@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/replay-core"]
+resolver = "3"
+
 [package]
 name = "replay-studio"
 version = "1.0.0"
@@ -17,7 +21,8 @@ zip = {version="6",default-features=false,features= ["deflate"] }
 bzip2 = "0.6"
 lz4_flex = "0.12"
 png = "0.18"
-sha2 = "0.10"
+replay-core = { path = "crates/replay-core" }
+
 
 [profile.release]
 strip = true

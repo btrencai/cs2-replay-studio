@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [switch]$Dev,
     [switch]$TestOnly,
@@ -35,18 +35,6 @@ try {
         $env:BUN_INSTALL_CACHE_DIR = "$work\bun-cache"
         $env:Path = "$work\bun\package\bin;$env:Path"
     }
-    if (Test-Path -LiteralPath "$work\go\bin\go.exe") {
-        $env:GOROOT = "$work\go"
-        $env:GOPATH = "$work\gopath"
-        $env:GOCACHE = "$work\gocache"
-        $env:GOENV = 'off'
-        $env:GOTOOLCHAIN = 'local'
-        $env:GOTELEMETRY = 'off'
-        $env:Path = "$env:GOROOT\bin;$env:Path"
-        if (!$Online -and (Test-Path -LiteralPath "$env:GOPATH\pkg\mod\cache")) {
-            $env:GOPROXY = 'off'
-        }
-    }
     $vc = "$work\win-build\VC\Tools\MSVC\14.44.35207"
     $sdk = "$work\win-build\sdk"
     $headers = "$sdk\c\Include\10.0.26100.0"
@@ -58,7 +46,7 @@ try {
         $env:WindowsSdkDir = "$sdk\c\"
         $env:WindowsSDKVersion = "10.0.26100.0\"
     }
-    foreach ($tool in 'bun','go','rustc','cargo') {
+    foreach ($tool in 'bun','rustc','cargo') {
         if (!(Get-Command $tool -ErrorAction SilentlyContinue)) {
             throw "Missing $tool. See README.md for the Windows build requirements."
         }
@@ -66,9 +54,6 @@ try {
     Invoke-ProjectTool bun @('install', '--frozen-lockfile')
     Invoke-ProjectTool bun @('run', 'check')
     Invoke-ProjectTool bun @('run', 'test')
-    Invoke-ProjectTool go @('test', './codec', './internal/...')
-    New-Item -Path 'src-tauri/binaries' -ItemType Directory -Force | Out-Null
-    Invoke-ProjectTool go @('build', '-buildvcs=false', '-trimpath', '-ldflags', '-s -w', '-o', 'src-tauri/binaries/source2.exe', './codec')
     if ($Dev) {
         Invoke-ProjectTool bun @('tauri','dev')
         return
@@ -79,14 +64,14 @@ try {
     } else {
         Invoke-ProjectTool bun @('tauri','build','--no-bundle')
     }
-    $tests = @('test','--release','--locked','--manifest-path','src-tauri/Cargo.toml')
+    $tests = @('test','--release','--locked','--workspace','--manifest-path','src-tauri/Cargo.toml')
     if ($Demo) {
         $env:REPLAY_STUDIO_DEMO = (Resolve-Path -LiteralPath $Demo).Path
         $tests += @('--','--include-ignored')
     }
     Invoke-ProjectTool cargo $tests
     if ($TestOnly) { return }
-    $output = Join-Path $PSScriptRoot '回放换肤桌面版.exe'
+    $output = Join-Path $PSScriptRoot '映彩.exe'
     Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\replay-studio.exe" -Destination $output -Force
     Write-Host "Built $output"
 } finally {

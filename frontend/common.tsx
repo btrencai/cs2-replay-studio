@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ImageOff, Search, X } from "lucide-react";
 import { clamp } from "./model";
 
@@ -41,19 +41,39 @@ export function SearchBox({
   hint: string;
   auto?: boolean;
 }) {
+  const input = useRef<HTMLInputElement>(null);
+  function clear() {
+    change("");
+    input.current?.focus();
+  }
   return (
-    <div className="search">
-      <Search />
+    <div className="search" role="search">
+      <Search aria-hidden="true" />
       <input
+        ref={input}
         type="search"
         placeholder={hint}
         aria-label={hint}
         value={value}
         autoFocus={auto}
+        data-autofocus={auto ? "true" : undefined}
+        autoComplete="off"
+        spellCheck={false}
         onChange={(e) => change(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.preventDefault();
+            clear();
+          }
+        }}
       />
       {value && (
-        <button aria-label="清除搜索" onClick={() => change("")}>
+        <button
+          type="button"
+          aria-label="清除搜索"
+          title="清除搜索 · Esc"
+          onClick={clear}
+        >
           <X />
         </button>
       )}
@@ -72,14 +92,25 @@ export function Modal({
   styleName?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const d = ref.current!;
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     d.showModal();
-    return () => d.close();
+    d.querySelector<HTMLElement>("[autofocus], [data-autofocus]")?.focus({
+      preventScroll: true,
+    });
+    return () => {
+      d.close();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
   }, []);
   return (
     <dialog
-      aria-label={title}
+      aria-labelledby={titleId}
       ref={ref}
       className={"modal " + styleName}
       onCancel={(e) => {
@@ -92,9 +123,15 @@ export function Modal({
     >
       <section>
         <header>
-          <h2>{title}</h2>
+          <h2 id={titleId}>{title}</h2>
           {close && (
-            <button aria-label="关闭" className="icon" onClick={close}>
+            <button
+              type="button"
+              aria-label="关闭"
+              title="关闭 · Esc"
+              className="icon"
+              onClick={close}
+            >
               <X />
             </button>
           )}
@@ -133,14 +170,23 @@ export function Numeric({
       className="numeric"
       type="number"
       aria-label={label}
+      title={`${label}，范围 ${min} – ${max}`}
+      inputMode="decimal"
       min={min}
       max={max}
       step={step}
       value={edit ?? value}
       onChange={(e) => setEdit(e.target.value)}
-      onBlur={(e) => commit(e.target.value)}
+      onBlur={(e) => {
+        if (edit !== null) commit(e.target.value);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape" && edit !== null) {
+          e.preventDefault();
+          e.stopPropagation();
+          setEdit(null);
+        }
       }}
     />
   );

@@ -113,8 +113,7 @@ async fn import_match(
         let mut guard = backend.try_lock().map_err(|_| "回放处理中，请稍候。")?;
         let _ = app.emit("stage", json!({"label":"读取回放文件","progress":2}));
         let input = files::input(&p)?;
-        let helper = codec::unpack(&app.path().app_cache_dir().map_err(text)?.join("codec"))?;
-        let session = Session::open(&helper, input, filename, |n| {
+        let session = Session::open(input, filename, |n| {
             let _ = app.emit(
                 "stage",
                 json!({"label":"识别阵营、玩家与装备","progress":5+n*93/101}),
@@ -200,6 +199,9 @@ fn main() {
                 ));
                 let _ = win.center();
             }
+            // The window starts hidden so the initial size/position adjustment is not
+            // visible; show it once it is centred and ready.
+            let _ = win.show();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -212,5 +214,5 @@ fn main() {
             export_match
         ])
         .run(tauri::generate_context!())
-        .expect("无法启动回放换肤");
+        .expect("无法启动映彩");
 }
