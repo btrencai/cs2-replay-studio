@@ -20,6 +20,56 @@ fn sample() -> plan::Plan {
 }
 
 #[test]
+fn every_knife_type_exports_to_knife_slot() {
+    let knives: [(u16, u16); 20] = [
+        (500, 416),
+        (503, 38),
+        (505, 416),
+        (506, 416),
+        (507, 416),
+        (508, 416),
+        (509, 416),
+        (512, 416),
+        (514, 416),
+        (515, 619),
+        (516, 619),
+        (517, 416),
+        (518, 416),
+        (519, 416),
+        (520, 416),
+        (521, 416),
+        (522, 416),
+        (523, 416),
+        (525, 416),
+        (526, 38),
+    ];
+    let player: codec::Player =
+        serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[515,7],"3":[59,61]}}))
+            .unwrap();
+    for (knife_id, kit) in knives {
+        let v = json!({"version":3,"teams":{
+          "2":{"knife":knife_id,"picks":{
+            format!("{knife_id}"):{"id":knife_id,"kit":kit,"wear":0.05,"seed":1,"keep":false,"stickers":null},
+            "515":{"id":515,"kit":619,"wear":0.05,"seed":1,"keep":false,"stickers":null}
+          }},
+          "3":{"knife":knife_id,"picks":{
+            format!("{knife_id}"):{"id":knife_id,"kit":kit,"wear":0.05,"seed":1,"keep":false,"stickers":null}
+          }}
+        }});
+        let plan: plan::Plan = serde_json::from_value(v).unwrap();
+        let edits = plan.prepare(&player).unwrap();
+        for side in [2u8, 3] {
+            let kn: Vec<_> = edits
+                .iter()
+                .filter(|e| e.team == side && e.item == 42)
+                .collect();
+            assert_eq!(kn.len(), 1, "knife {knife_id} side {side} edit count");
+            assert_eq!(kn[0].selection.model, knife_id as i32);
+        }
+    }
+}
+
+#[test]
 fn plan_uses_actual_side_and_original_inventory() {
     let player: codec::Player =
         serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[7,59,5030],"3":[42]}}))

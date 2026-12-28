@@ -117,3 +117,5 @@
 - 本场自有装备仍带「本场」标并显示本场皮肤；点选任意装备后仍可照原界面在涂装画廊换肤。
 - **按玩家加载本场皮肤**：`applyWornSkins(draft, player)` 在导入及切换玩家时把该玩家两边自有装备的 WornSkin 写入草稿（kit/seed/wear/stickers）。主标题、画廊当前涂装和右侧本场装备会随玩家变化，不再所有玩家共用同一个预设皮肤。
 - 截图：`ui-loadout-restored.png`（T 匪方，含加利尔 AR）、`ui-loadout-restored-ct.png`（CT 警方）。
+
+- **刀具类型补全**：侧栏原「近战与手套 [42, 5030]」只显示一行当前刀（蝴蝶刀）。现拆为「刀具」（全部 20 个刀型 id）与「手套」两组；点选刀行同步 `team.knife`（导出槽位）并支持撤销；非当前刀不计入「参与换肤 / 保留原样」筛选；刀型下拉切换时校验涂装 kit/wear 属于该刀。`src-tauri/src/tests.rs` 新增 20 刀型导出映射测试。截图 `ui-knives-list.png`。

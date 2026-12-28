@@ -29,6 +29,8 @@ import {
   put,
   equipped,
   owned,
+  setTeam,
+  isKnife,
   firstOwned,
   wornSkin,
   applyWornSkins,
@@ -581,7 +583,12 @@ function App() {
                 if (next !== undefined) select(next);
               }
             }}
-            select={select}
+            select={(next) => {
+              select(next);
+              if (isKnife(next) && team.knife !== next) {
+                change(setTeam(draft, side, { ...team, knife: next }));
+              }
+            }}
           />
           <Gallery
             key={item.id}

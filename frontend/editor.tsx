@@ -65,11 +65,12 @@ export function Sidebar({
       const p = equipped(team, key),
         g = guns[p.id],
         s = skin(p);
+      const inactiveKnife = isKnife(key) && key !== team.knife;
       if (
         (filter === 0 && !sideAvailable(side, key)) ||
         (filter === 1 && !owned(player, side, key)) ||
-        (filter === 2 && p.keep) ||
-        (filter === 3 && !p.keep)
+        (filter === 2 && (p.keep || inactiveKnife)) ||
+        (filter === 3 && (!p.keep && !inactiveKnife))
       )
         return false;
       return matches(
@@ -80,7 +81,7 @@ export function Sidebar({
           s.cn,
           s.en,
           s.group,
-          key === 42 ? "刀 knife " + knives.map((v) => v.name).join(" ") : "",
+          isKnife(key) ? "刀 knife" : "",
         ].join(" "),
         query,
       );
@@ -523,9 +524,19 @@ export function Inspector({ item, team, side, update, copy, worn }: InspectorPro
                 className="push"
                 aria-label="选择刀型"
                 value={item.id}
-                onChange={(e) =>
-                  update({ ...team.picks[Number(e.target.value)], keep: false })
-                }
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  const target = team.picks[id] ?? standard(guns[id]);
+                  const valid =
+                    guns[id].skins.find((s) => s.id === target.kit) ??
+                    guns[id].skins[0];
+                  update({
+                    ...target,
+                    kit: valid.id,
+                    wear: clamp(target.wear, valid.min, valid.max),
+                    keep: false,
+                  });
+                }}
               >
                 {knives.map((x) => (
                   <option key={x.id} value={x.id}>

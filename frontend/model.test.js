@@ -18,12 +18,11 @@ import {
   applyWornSkins,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
-  const all = [
-    ...groups.flatMap((x) => x[1]).filter((x) => x !== 42),
-    ...knives.map((x) => x.id),
-  ];
+  const all = groups.flatMap((x) => x[1]);
   expect(all.sort()).toEqual(catalog.map((x) => x.id).sort());
   expect(knives).toHaveLength(20);
+  const knifeGroup = groups.find(([name]) => name === "刀具")?.[1];
+  expect(knifeGroup).toEqual(knives.map((k) => k.id));
   for (const g of catalog) {
     expect(new Set(g.skins.map((v) => v.id)).size).toEqual(g.skins.length);
     expect(
