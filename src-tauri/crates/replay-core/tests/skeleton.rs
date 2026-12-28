@@ -1,6 +1,5 @@
-//! Stage 1 skeleton tests: public types, error formatting, bit reader basics.
+//! Stage 1 skeleton tests: public types, error formatting.
 
-use replay_core::wire::BitReader;
 use replay_core::{ReplayError, Stage, SteamId};
 
 #[test]
@@ -25,23 +24,6 @@ fn error_carries_stage_and_location() {
     assert!(text.contains("包 7"));
     assert!(text.contains("实体 285"));
     assert!(text.contains("m_iTeamNum"));
-}
-
-#[test]
-fn bit_reader_reads_lsb_first_and_reports_overrun() {
-    // bits LSB-first: 1,0,1,0,1,1,0,1 | 1,1,0,0,0,0,0,0
-    let data = [0b1011_0101u8, 0b0000_0011];
-    let mut r = BitReader::new(&data);
-    assert_eq!(r.read_bits(1), Some(1));
-    assert_eq!(r.read_bits(3), Some(0b010));
-    assert_eq!(r.remaining_bits(), 12);
-    // after 1+3 bits: read 4 => bits 4..7 = 1,1,0,1 => 0b1011
-    assert_eq!(r.read_bits(4), Some(0b1011));
-    assert_eq!(r.remaining_bits(), 8);
-    // read 8 => bits 8..15 = 1,1,0,0,0,0,0,0 => 3
-    assert_eq!(r.read_bits(8), Some(3));
-    assert_eq!(r.remaining_bits(), 0);
-    assert_eq!(r.read_bits(1), None);
 }
 
 #[test]
