@@ -30,4 +30,5 @@
 | [stage-6.md](stage-6.md) | 阶段 6 进度：verifyLayout / ReplaySession::render / 贴纸对比 |
 | [stage-7.md](stage-7.md) | 阶段 7 进度：桌面切换到 replay-core |
 | [stage-8.md](stage-8.md) | 阶段 8 进度：删除 Go 源码与构建，完成切换 |
+| [acceptance.md](acceptance.md) | 最终验收清单对照：已验/未验 |
 | [`scripts/migration/`](../../scripts/migration/README.md) | 基线复核与文件对比工具 |
