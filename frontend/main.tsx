@@ -8,8 +8,10 @@ import {
   ChevronDown,
   Download,
   Folder,
-  Layers2,
   Layers,
+  Minus,
+  Square,
+  X,
   Sun,
   Moon,
   Save,
@@ -37,6 +39,8 @@ import {
 import { Gallery, Inspector, Sidebar } from "./editor";
 import { Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
+import { Logo } from "./Logo";
+import { Welcome } from "./welcome";
 import "./style.css";
 import "./panels.css";
 import "./clean.css";
@@ -45,6 +49,44 @@ type Boot = { state: unknown; file: string | null; icons: number };
 type Progress = { label: string; progress: number };
 type Panel = "players" | "save" | "library" | "result" | "error" | null;
 const native = !!window.__TAURI_INTERNALS__;
+
+function WindowControls() {
+  return (
+    <div className="win-controls">
+      <button
+        className="win-btn"
+        aria-label="最小化"
+        title="最小化"
+        onClick={() => {
+          if (native) void getCurrentWebviewWindow().minimize();
+        }}
+      >
+        <Minus />
+      </button>
+      <button
+        className="win-btn"
+        aria-label="最大化"
+        title="最大化"
+        onClick={() => {
+          if (native) void getCurrentWebviewWindow().toggleMaximize();
+        }}
+      >
+        <Square />
+      </button>
+      <button
+        className="win-btn win-close"
+        aria-label="关闭"
+        title="关闭"
+        onClick={() => {
+          if (native) void getCurrentWebviewWindow().close();
+        }}
+      >
+        <X />
+      </button>
+    </div>
+  );
+}
+
 function App() {
   const [state, replace] = useState<Settings>(initial);
   const [ready, setReady] = useState(false);
@@ -236,28 +278,46 @@ function App() {
   if (!ready) return <div className="loading">正在载入装备目录…</div>;
   return (
     <div className="workspace" data-theme={theme}>
-      <header className="top">
-        <div className="brand">
-          <Layers2 />
-          回放换肤
+      <header
+        className="top"
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          if (!native || e.button !== 0) return;
+          const t = e.target as HTMLElement;
+          if (t.closest("button, input, select, textarea, a")) return;
+          void getCurrentWebviewWindow().startDragging();
+        }}
+        onDoubleClick={(e) => {
+          if (!native) return;
+          const t = e.target as HTMLElement;
+          if (t.closest("button, input, select, textarea, a")) return;
+          void getCurrentWebviewWindow().toggleMaximize();
+        }}
+      >
+        <div className="brand" data-tauri-drag-region>
+          <Logo size={30} />
+          映彩
+          <span className="brand-sub">CS2 回放换肤</span>
         </div>
-        <span className="divider" />
-        <Button className="btn" onPress={() => open()}>
-          <Folder />
-          导入回放
-        </Button>
-        <Button
-          className="btn who"
-          onPress={() => (match ? show("players") : open())}
-        >
-          <UserRound />
-          <span>{player?.name || "选择玩家"}</span>
-          <ChevronDown />
-        </Button>
         {match && (
-          <span className="map" title={match.file}>
-            {match.info.map}
-          </span>
+          <>
+            <span className="divider" />
+            <Button className="btn" onPress={() => open()}>
+              <Folder />
+              导入回放
+            </Button>
+            <Button
+              className="btn who"
+              onPress={() => (match ? show("players") : open())}
+            >
+              <UserRound />
+              <span>{player?.name || "选择玩家"}</span>
+              <ChevronDown />
+            </Button>
+            <span className="map" title={match.file}>
+              {match.info.map}
+            </span>
+          </>
         )}
         <div className="spacer" />
         <Button
@@ -267,22 +327,28 @@ function App() {
         >
           {theme === "dark" ? <Sun /> : <Moon />}
         </Button>
-        <span className="divider theme-end" />
-        <Button className="btn" onPress={() => show("library")}>
-          <Layers />
-          配置库
-          <ChevronDown />
-        </Button>
-        <Button className="btn" onPress={() => show("save")}>
-          <Save />
-          保存配置
-        </Button>
-        <Button className="btn primary" onPress={() => render()}>
-          <Download />
-          导出 DEM
-        </Button>
+        {match && (
+          <>
+            <span className="divider theme-end" />
+            <Button className="btn" onPress={() => show("library")}>
+              <Layers />
+              配置库
+              <ChevronDown />
+            </Button>
+            <Button className="btn" onPress={() => show("save")}>
+              <Save />
+              保存配置
+            </Button>
+            <Button className="btn primary" onPress={() => render()}>
+              <Download />
+              导出 DEM
+            </Button>
+          </>
+        )}
+        <WindowControls />
       </header>
-      <div className="panes">
+      {match ? (
+        <div className="panes">
         <nav className="rail" aria-label="快捷操作">
           <button
             className="rail-btn"
@@ -369,7 +435,10 @@ function App() {
             notify("当前装备已复制到" + sideName(other(side)));
           }}
         />
-      </div>
+        </div>
+      ) : (
+        <Welcome onOpen={() => open()} />
+      )}
       <footer>
         <button
           title={match?.file ?? "导入 .dem、.zip 或 .bz2"}

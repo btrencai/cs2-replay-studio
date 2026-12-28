@@ -75,3 +75,12 @@
 
 - `clean.css`：`.modal` 圆角 18px、`section` padding 1.3em 1.5em 1.5em、`h2` 1.2em。
 - 截图 `ui-redesign-dialog.png`：配置库弹窗（CDP 点击后 capture）。
+## 九、round 4 · 品牌与交互改进
+
+- **改名**：`回放换肤` → **映彩**（副标 `CS2 回放换肤`）。`tauri.conf.json` productName/title、`index.html` title、`main.tsx` 品牌区、build.ps1 输出名 `映彩.exe`、README 同步。
+- **Logo**：`frontend/Logo.tsx`（蓝渐变圆角方块 + 白色播放三角 + 黄/青两点）+ `frontend/logo.svg` favicon。
+- **内置窗口控制**：`tauri.conf.json` `decorations: false`；header 右侧自绘 最小化/最大化/关闭（`.win-controls`），拖拽区 `startDragging`、双击最大化；capabilities 加 `core:window:allow-minimize/toggle-maximize/close/start-dragging`。
+- **启动抽动**：窗口 `visible: false`，`main.rs` setup 里先按显示器 set_size + center，再 `win.show()`；背景色改 `#f3f3f3`（无深色一闪）。
+- **字体/布局**：字体栈加 Segoe UI Variable Display、字号略降（--base/--small）、字距行高统一、stage 标题缩小。
+- **空状态**：未导入回放时不显示三栏与编辑设置，中心显示 `Welcome` 卡片（大 Logo / 映彩 / 一句说明 / 「选择回放文件」主按钮 / 拖放与 Ctrl+O 提示 / 三条简述）。`match` 为空时 header 只留品牌、主题和窗口控制。
+- 截图：`ui-redesign-welcome.png`（新空状态，含窗口控制）。

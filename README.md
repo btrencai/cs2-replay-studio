@@ -1,10 +1,10 @@
-# CS2 Replay Studio · 回放换肤桌面版
+# 映彩 · CS2 回放换肤桌面版
 
 一个在 Windows x64 上运行的 CS2 回放编辑器。编辑器只读取回放和本地库存图片。导出生成新的 DEM 文件，不覆盖输入，也不会修改游戏目录。可在导入比赛前编辑搭配。
 
 ## 使用
 
-1. 把 `回放换肤桌面版.exe` 放到可写的文件夹，双击打开。运行环境需要 WebView2。使用者无需安装编译环境。
+1. 把 `映彩.exe` 放到可写的文件夹，双击打开。运行环境需要 WebView2。使用者无需安装编译环境。
 2. 拖入一份 CS2 回放，或按 **Ctrl + O**。支持 `.dem`、`.dem.bz2` 和包含单场 DEM 或 DEM.BZ2 的 ZIP。输入和解压后文件均限制为 768 MiB。
 3. 按名字或 Steam ID 选择玩家。列表中的 T 和 CT 数字分别表示此人在该阵营出现过的自有装备种类。工具栏可重新选择玩家。
 4. 在左上切换匪方与警方。可筛选「本场自有」，也可提前配置其他场次会用到的装备。武器旁的圆点标出该玩家在本阵营实际拥有过的装备。
@@ -27,7 +27,7 @@
 
 在 Windows x64 上准备 Rust stable（MSVC）、Visual Studio C++ Build Tools 与 Windows SDK、Bun、Node.js 和 WebView2。使用 **Developer PowerShell for VS** 可直接加载 MSVC 和 SDK。首次构建需要联网下载依赖，版本由 `bun.lock` 和 `src-tauri/Cargo.lock` 固定。
 
-在项目根目录运行下列 PowerShell 命令。正式构建会在根目录生成 `回放换肤桌面版.exe`。脚本优先复用本机 `.work` 中已有的工具链和缓存，首次克隆无需手动创建该目录。
+在项目根目录运行下列 PowerShell 命令。正式构建会在根目录生成 `映彩.exe`。脚本优先复用本机 `.work` 中已有的工具链和缓存，首次克隆无需手动创建该目录。
 
 ```powershell
 # 检查、测试并构建便携 EXE

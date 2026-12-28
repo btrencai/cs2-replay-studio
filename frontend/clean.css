@@ -221,3 +221,144 @@ footer {
 .modal header h2 {
   font-size: 1.2em;
 }
+/* round 4 · 新品牌 "映彩" + 内置窗口控制 + 欢迎页 */
+.brand {
+  gap: 0.45em;
+}
+.brand-sub {
+  font-size: 0.42em;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+  margin-left: 2px;
+}
+.top {
+  padding-right: 0;
+}
+.win-controls {
+  display: flex;
+  align-self: stretch;
+  height: 100%;
+  margin-left: 4px;
+}
+.win-btn {
+  width: 44px;
+  height: 100%;
+  border-radius: 0;
+  color: var(--dim);
+}
+.win-btn:hover {
+  background: var(--hover);
+  color: var(--txt);
+}
+.win-btn.win-close:hover {
+  background: #e5484d;
+  color: #fff;
+}
+.win-btn svg {
+  width: 1.05em;
+  height: 1.05em;
+}
+
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 24px;
+}
+.welcome-card {
+  width: min(560px, 100%);
+  padding: 46px 42px 34px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 24px;
+  text-align: center;
+}
+.welcome-card .logo {
+  display: block;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+}
+.welcome-card h1 {
+  margin-top: 14px;
+  font-size: 2.2em;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+}
+.welcome-sub {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 0.9em;
+  letter-spacing: 0.16em;
+}
+.welcome-lead {
+  margin-top: 20px;
+  color: var(--dim);
+  font-size: 0.98em;
+}
+.welcome-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55em;
+  height: 48px;
+  margin-top: 24px;
+  padding: 0 28px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 1.05em;
+  font-weight: 600;
+}
+.welcome-open:hover {
+  filter: brightness(1.05);
+}
+.welcome-hint {
+  margin-top: 14px;
+  color: var(--dim);
+  font-size: var(--small);
+}
+.welcome-hint kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--input);
+  font: inherit;
+}
+.welcome-notes {
+  margin: 24px 0 0;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  font-size: 0.92em;
+  color: var(--dim);
+}
+.welcome-notes li::before {
+  content: "·";
+  margin-right: 0.5em;
+  color: var(--tint);
+}
+
+/* round 4 · 字体与字级微调 */
+.workspace {
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI",
+    "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+  --base: clamp(13px, 0.98vw, 16px);
+  --small: clamp(11px, 0.8vw, 13px);
+}
+.stage-title h1 {
+  font-size: clamp(22px, 1.9vw, 31px);
+  letter-spacing: 0.015em;
+}
+.gallery-head h2,
+.section-title h2 {
+  font-size: 1.06em;
+  letter-spacing: 0;
+}

@@ -1,1 +1,1 @@
-{"identifier":"desktop","windows":["main"],"description":"Local editor window","permissions":["core:default"]}
+{"identifier":"desktop","windows":["main"],"description":"Local editor window","permissions":["core:default","core:window:allow-minimize","core:window:allow-toggle-maximize","core:window:allow-close","core:window:allow-start-dragging"]}

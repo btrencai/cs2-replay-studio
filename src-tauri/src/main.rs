@@ -199,6 +199,9 @@ fn main() {
                 ));
                 let _ = win.center();
             }
+            // The window starts hidden so the initial size/position adjustment is not
+            // visible; show it once it is centred and ready.
+            let _ = win.show();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -211,5 +214,5 @@ fn main() {
             export_match
         ])
         .run(tauri::generate_context!())
-        .expect("无法启动回放换肤");
+        .expect("无法启动映彩");
 }
