@@ -115,6 +115,33 @@ pub fn read_fields(
     e_idx: i32,
     r: &mut Reader,
 ) -> Result<(FieldSpan, Vec<Vec<i32>>), String> {
+    let (span, paths, _) = read_fields_impl(schema, store, e_idx, r, None)?;
+    Ok((span, paths))
+}
+
+/// Same as `read_fields` but also captures the per-field bit ranges (Go `d.vals`,
+/// needed by the write path's `replace`).
+/// Result of a traced field-block read: (span, active paths, per-value bit logs).
+pub type TracedRead = (FieldSpan, Vec<Vec<i32>>, Vec<crate::rewrite::delta::VLog>);
+
+pub fn read_fields_traced(
+    schema: &Schema,
+    store: &mut EntityStore,
+    e_idx: i32,
+    r: &mut Reader,
+) -> Result<TracedRead, String> {
+    let mut vlogs = Vec::new();
+    let (span, paths, _) = read_fields_impl(schema, store, e_idx, r, Some(&mut vlogs))?;
+    Ok((span, paths, vlogs))
+}
+
+fn read_fields_impl(
+    schema: &Schema,
+    store: &mut EntityStore,
+    e_idx: i32,
+    r: &mut Reader,
+    mut trace: Option<&mut Vec<crate::rewrite::delta::VLog>>,
+) -> Result<(FieldSpan, Vec<Vec<i32>>, ()), String> {
     let start_bit = r.bit_pos();
 
     let mut paths = std::mem::take(&mut store.path_cache);
@@ -123,6 +150,7 @@ pub fn read_fields(
 
     for fp in paths.iter().take(n) {
         let active = fp.active().to_vec();
+        let pre_bit = r.bit_pos();
         let e = store.entities.get(&e_idx).ok_or("missing entity")?;
         let (decoder, update_collection) = match get_decoder_and_collection(schema, e, &active) {
             Some(x) => x,
@@ -158,10 +186,32 @@ pub fn read_fields(
             }
             e.state
                 .set(&active, crate::schema::decoder::Value::Bool(is_active));
+            if let Some(t) = trace.as_deref_mut() {
+                let e = store.entities.get(&e_idx).unwrap();
+                let name = crate::loadout::observe::get_name_for_field_path(schema, e, &active)
+                    .unwrap_or_default();
+                t.push(crate::rewrite::delta::VLog {
+                    path: active.clone(),
+                    name,
+                    a: pre_bit,
+                    b: r.bit_pos(),
+                });
+            }
             continue;
         }
 
         let val = decoder.decode(r).map_err(|e| e.to_string())?;
+        if let Some(t) = trace.as_deref_mut() {
+            let e = store.entities.get(&e_idx).unwrap();
+            let name = crate::loadout::observe::get_name_for_field_path(schema, e, &active)
+                .unwrap_or_default();
+            t.push(crate::rewrite::delta::VLog {
+                path: active.clone(),
+                name,
+                a: pre_bit,
+                b: r.bit_pos(),
+            });
+        }
 
         let e = store.entities.get_mut(&e_idx).unwrap();
         if update_collection {
@@ -187,7 +237,7 @@ pub fn read_fields(
         begin: start_bit,
         nbits: r.bit_pos() - start_bit,
     };
-    Ok((span, captured))
+    Ok((span, captured, ()))
 }
 
 /// Create/reset an entity at `index` (Go `readCreation`), return its index.
