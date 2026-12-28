@@ -70,6 +70,32 @@ fn every_knife_type_exports_to_knife_slot() {
 }
 
 #[test]
+fn karambit_with_sticker_array_does_not_fail() {
+    let player: codec::Player =
+        serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[507,7],"3":[42]}})).unwrap();
+    for stickers in [
+        json!([]),
+        json!([{"slot":0,"id":999999,"wear":0.5,"rotation":0}]),
+    ] {
+        let plan: plan::Plan = serde_json::from_value(json!({"version":3,"teams":{
+          "2":{"knife":507,"picks":{
+            "507":{"id":507,"kit":416,"wear":0.05,"seed":123,"keep":false,"stickers":stickers}
+          }},
+          "3":{"knife":515,"picks":{}}
+        }}))
+        .unwrap();
+        let edits = plan.prepare(&player).unwrap();
+        let k = edits
+            .iter()
+            .find(|e| e.team == 2 && e.item == 42)
+            .expect("karambit edit");
+        assert_eq!(k.selection.model, 507);
+        assert_eq!(k.selection.kit, 416);
+        assert_eq!(k.selection.stickers, replay_core::StickerPolicy::Keep);
+    }
+}
+
+#[test]
 fn plan_uses_actual_side_and_original_inventory() {
     let player: codec::Player =
         serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[7,59,5030],"3":[42]}}))

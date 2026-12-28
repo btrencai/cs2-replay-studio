@@ -146,13 +146,30 @@ export function applyWornSkins(plan: Plan, p: Player | undefined): Plan {
         ...cur,
         keep: false,
         kit: def.id,
-        seed: Math.round(w.seed),
+        seed: clamp(Math.round(w.seed), 0, 1000),
         wear: clamp(w.wear, def.min, def.max),
-        stickers: w.stickers,
+        stickers: cur.id >= 500 ? null : cleanWornStickers(w.stickers),
       };
       team = { ...team, picks: { ...team.picks, [cur.id]: next } };
     }
     out = setTeam(out, s, team);
+  }
+  return out;
+}
+function cleanWornStickers(list: Sticker[]): Sticker[] | null {
+  const seen = new Set<number>();
+  const out: Sticker[] = [];
+  for (const s of list ?? []) {
+    if (out.length >= 5) break;
+    const slot = Math.round(s.slot);
+    if (!Number.isInteger(slot) || slot < 0 || slot > 4 || seen.has(slot)) continue;
+    seen.add(slot);
+    out.push({
+      slot,
+      id: clamp(Math.round(s.id), 1, 1e6),
+      wear: clamp(s.wear, 0, 1),
+      rotation: clamp(s.rotation, -180, 180),
+    });
   }
   return out;
 }
@@ -217,13 +234,20 @@ export function setTeam(p: Plan, s: Side, t: Team): Plan {
 }
 export function put(p: Plan, s: Side, item: Choice): Plan {
   const t = p.teams[s];
+  const clean = isKnife(item.id) ? { ...item, stickers: null } : item;
   return setTeam(p, s, {
     knife: isKnife(item.id) ? item.id : t.knife,
-    picks: { ...t.picks, [item.id]: item },
+    picks: { ...t.picks, [item.id]: clean },
   });
 }
 export function selectKit(p: Choice, s: Skin): Choice {
-  return { ...p, keep: false, kit: s.id, wear: clamp(p.wear, s.min, s.max) };
+  return {
+    ...p,
+    keep: false,
+    kit: s.id,
+    wear: clamp(p.wear, s.min, s.max),
+    stickers: isKnife(p.id) ? null : p.stickers,
+  };
 }
 const inRange = (x: number, min: number, max: number) =>
   Number.isFinite(x) && x >= min && x <= max;
@@ -243,11 +267,11 @@ function checked(x: Choice, legacy: boolean): Choice {
   )
     invalid();
   if (!legacy && !inRange(x.wear, s.min, s.max)) invalid();
-  const stickers = legacy ? null : x.stickers;
+  // 刀具不支持印花：即使旧草稿里误存了空数组或印花列表，也统一归一化为 null。
+  const stickers = legacy || x.id >= 500 ? null : x.stickers;
   if (stickers !== null) {
     if (
       !Array.isArray(stickers) ||
-      x.id >= 500 ||
       stickers.length > 5 ||
       new Set(stickers.map((y) => y.slot)).size !== stickers.length
     )

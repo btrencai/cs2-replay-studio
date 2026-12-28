@@ -485,7 +485,7 @@ export function Inspector({ item, team, side, update, copy, worn }: InspectorPro
                       kit: worn.kit,
                       seed: Math.round(worn.seed),
                       wear: worn.wear,
-                      stickers: worn.stickers,
+                      stickers: item.id >= 500 ? null : worn.stickers,
                       keep: false,
                     })
                   }

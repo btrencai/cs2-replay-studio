@@ -126,3 +126,27 @@ test("applyWornSkins makes each player's own worn skin the starting draft", () =
   expect(db.teams[3].picks[16].kit).toBe(695);
   expect(da.teams[2].picks[7].kit).not.toBe(db.teams[2].picks[7].kit);
 });
+test("knives never carry sticker arrays from worn skins or old drafts", () => {
+  const p = {
+    name: "k",
+    id: "9",
+    own: { 2: [507] },
+    skins: {
+      2: {
+        507: {
+          kit: 416,
+          seed: 120,
+          wear: 0.05,
+          stickers: [{ slot: 0, id: 5000, wear: 0.2, rotation: 0 }],
+        },
+      },
+    },
+  };
+  const d = applyWornSkins(preset(), p);
+  expect(d.teams[2].knife).toBe(507);
+  expect(d.teams[2].picks[507].stickers).toBe(null);
+  expect(readPlan(d).teams[2].picks[507].stickers).toBe(null);
+  const dirty = preset();
+  dirty.teams[2].picks[507].stickers = [];
+  expect(readPlan(dirty).teams[2].picks[507].stickers).toBe(null);
+});

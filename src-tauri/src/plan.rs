@@ -84,10 +84,9 @@ impl Plan {
                 if !(s.min..=s.max).contains(&p.wear) || !(0..=1000).contains(&p.seed) {
                     return Err(format!("{} 的磨损或模板越界", gun.name));
                 }
-                if let Some(list) = &p.stickers {
+                if let Some(list) = p.stickers.as_ref().filter(|_| !knife(id)) {
                     let mut seen = HashSet::new();
                     if list.len() > 5
-                        || id >= 500
                         || list.iter().any(|x| {
                             !seen.insert(x.slot)
                                 || x.slot >= 5
@@ -124,19 +123,23 @@ impl Plan {
                         model: model as i32,
                         resource,
                         subclass,
-                        stickers: match &p.stickers {
-                            None => replay_core::StickerPolicy::Keep,
-                            Some(list) if list.is_empty() => replay_core::StickerPolicy::Clear,
-                            Some(list) => replay_core::StickerPolicy::Replace(
-                                list.iter()
-                                    .map(|x| replay_core::Sticker {
-                                        slot: x.slot,
-                                        id: x.id,
-                                        wear: x.wear as f32,
-                                        rotation: x.rotation as f32,
-                                    })
-                                    .collect(),
-                            ),
+                        stickers: if knife(id) {
+                            replay_core::StickerPolicy::Keep
+                        } else {
+                            match &p.stickers {
+                                None => replay_core::StickerPolicy::Keep,
+                                Some(list) if list.is_empty() => replay_core::StickerPolicy::Clear,
+                                Some(list) => replay_core::StickerPolicy::Replace(
+                                    list.iter()
+                                        .map(|x| replay_core::Sticker {
+                                            slot: x.slot,
+                                            id: x.id,
+                                            wear: x.wear as f32,
+                                            rotation: x.rotation as f32,
+                                        })
+                                        .collect(),
+                                ),
+                            }
                         },
                     },
                 });
