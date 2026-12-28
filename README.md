@@ -63,3 +63,20 @@ Rust 版协议绑定的来源是 `src-tauri/crates/replay-core/proto/replay.prot
 | `scripts/catalog.py` | 从本机提取的游戏物品定义和本地化文本重新生成刀具标识及印花目录 |
 
 发行版通过 Tauri IPC 调用 Rust，本地使用无需起 HTTP 服务或配置数据库。开发时 Vite 仅监听回环地址。Git 仅跟踪源码、清单、锁文件和构建资料，排除回放、配置库、打包产物、游戏资源包和本机工具链。所用 demoinfocs 派生代码的许可见 [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) 和 [第三方许可](assets/licenses.txt)。
+
+## 自动构建与发布
+
+仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、便携 EXE 构建、Rust 测试，并生成 `SHA256SUMS.txt`。
+
+### 发布一个新版本
+
+推送 `v` 开头的 Git 标签即可自动构建并创建 GitHub Release：
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建/更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。标签或手动填写的名称包含 `-`（如 `v1.0.0-beta.1`）时自动标记为预发布。
+
+> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.0.0-beta.1` 形式。

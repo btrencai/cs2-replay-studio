@@ -1,0 +1,142 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v1.0.0. Leave empty to build without publishing."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows x64 release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target
+          key: ${{ runner.os }}-rust-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          bun install --frozen-lockfile
+
+      - name: Check and test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          bun run check
+          bun run test
+
+      - name: Build portable EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:Path = "$(Split-Path -Parent (Get-Command bun).Source);$env:Path"
+          & .\node_modules\.bin\tauri.exe build --no-bundle
+          if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
+          $exe = "src-tauri\target\release\replay-studio.exe"
+          if (-not (Test-Path -LiteralPath $exe)) { throw "replay-studio.exe was not produced" }
+          $output = Join-Path $PWD "映彩.exe"
+          Copy-Item -LiteralPath $exe -Destination $output -Force
+          if (-not (Test-Path -LiteralPath $output)) { throw "映彩.exe was not produced" }
+          Get-Item -LiteralPath $output | Format-List Name,Length
+
+      - name: Run Rust tests
+        shell: pwsh
+        run: |
+          cargo test --release --locked --workspace --manifest-path src-tauri/Cargo.toml
+
+      - name: Add checksum
+        shell: pwsh
+        run: |
+          $output = Join-Path $PWD "映彩.exe"
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLower()
+          $line = "$hash  映彩.exe"
+          [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), $line + "`n", [System.Text.UTF8Encoding]::new($false))
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: yingcai-windows-x64
+          path: |
+            映彩.exe
+            SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: ${{ github.ref_type == 'tag' || inputs.tag != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: yingcai-windows-x64
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3.1.1
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "映彩 ${{ env.RELEASE_TAG }}"
+          body: |
+            ## 映彩 ${{ env.RELEASE_TAG }}
+
+            Windows x64 便携版。下载 `映彩.exe` 并放到可写文件夹运行，需要已安装 WebView2。
+
+            - 支持 `.dem`、`.dem.bz2` 与 `.zip` 回放导入
+            - 导出到程序旁的 `replays/` 目录，原回放不会被覆盖
+            - `SHA256SUMS.txt` 可用于校验下载文件完整性
+
+            ### 下载
+
+            | 文件 | 说明 |
+            | --- | --- |
+            | `映彩.exe` | Windows x64 便携版 |
+            | `SHA256SUMS.txt` | SHA-256 校验值 |
+          files: |
+            dist/映彩.exe
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
