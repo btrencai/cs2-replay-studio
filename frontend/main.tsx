@@ -1,6 +1,5 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@heroui/react/button";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -21,6 +20,8 @@ import {
   Undo2,
   FileUp,
   CircleAlert,
+  CheckCircle2,
+  Copy as Restore,
 } from "lucide-react";
 import {
   initial,
@@ -49,11 +50,36 @@ type Boot = { state: unknown; file: string | null; icons: number };
 type Progress = { label: string; progress: number };
 type Panel = "players" | "save" | "library" | "result" | "error" | null;
 const native = !!window.__TAURI_INTERNALS__;
+const bootTheme: Settings["theme"] = (() => {
+  try {
+    return localStorage.getItem("yingcai-theme") === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+})();
 
 function WindowControls() {
+  const [maximized, setMaximized] = useState(false);
+  useEffect(() => {
+    if (!native) return;
+    const current = getCurrentWebviewWindow();
+    const update = () => {
+      void current
+        .isMaximized()
+        .then(setMaximized)
+        .catch(() => {});
+    };
+    update();
+    const unlisten = current.onResized(update);
+    return () => {
+      void unlisten.then((fn) => fn()).catch(() => {});
+    };
+  }, []);
+  if (!native) return null;
   return (
     <div className="win-controls">
       <button
+        type="button"
         className="win-btn"
         aria-label="最小化"
         title="最小化"
@@ -64,21 +90,23 @@ function WindowControls() {
         <Minus />
       </button>
       <button
+        type="button"
         className="win-btn"
-        aria-label="最大化"
-        title="最大化"
+        aria-label={maximized ? "还原窗口" : "最大化"}
+        title={maximized ? "还原窗口" : "最大化"}
         onClick={() => {
-          if (native) void getCurrentWebviewWindow().toggleMaximize();
+          void getCurrentWebviewWindow().toggleMaximize();
         }}
       >
-        <Square />
+        {maximized ? <Restore /> : <Square />}
       </button>
       <button
+        type="button"
         className="win-btn win-close"
         aria-label="关闭"
         title="关闭"
         onClick={() => {
-          if (native) void getCurrentWebviewWindow().close();
+          void getCurrentWebviewWindow().close();
         }}
       >
         <X />
@@ -88,7 +116,10 @@ function WindowControls() {
 }
 
 function App() {
-  const [state, replace] = useState<Settings>(initial);
+  const [state, replace] = useState<Settings>(() => ({
+    ...initial(),
+    theme: bootTheme,
+  }));
   const [ready, setReady] = useState(false);
   const [safe, setSafe] = useState(false);
   const [status, setStatus] = useState("读取配置中…");
@@ -115,7 +146,7 @@ function App() {
     replace((s) => ({ ...s, ...patch }));
   const close = () => show(null);
   function fail(e: unknown) {
-    setError(String(e));
+    setError(e instanceof Error ? e.message : String(e));
     show("error");
   }
   function change(p: Plan) {
@@ -195,6 +226,31 @@ function App() {
     if (!native) {
       setReady(true);
       setStatus("界面预览");
+      if (
+        import.meta.env.DEV &&
+        new URLSearchParams(location.search).get("preview") === "editor"
+      ) {
+        const id = "preview-player";
+        setMatch({
+          file: "C:\\CS2\\replays\\mirage-preview.dem",
+          info: {
+            map: "de_mirage",
+            patch: 0,
+            key: "editor-preview",
+            players: [
+              {
+                id,
+                name: "预览玩家",
+                own: {
+                  2: [7, 42, 5030, 4, 17],
+                  3: [60, 42, 5030, 1, 34],
+                },
+              },
+            ],
+          },
+        });
+        replace((s) => ({ ...s, preferredPlayer: id }));
+      }
       return;
     }
     const current = getCurrentWebviewWindow();
@@ -244,6 +300,15 @@ function App() {
       });
   }, [ready, state, safe]);
   useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try {
+      localStorage.setItem("yingcai-theme", theme);
+    } catch {
+      // 配置仍由后端保存；本地缓存只用于避免下次启动时主题闪烁。
+    }
+  }, [theme]);
+  useEffect(() => {
     function keydown(e: KeyboardEvent) {
       if (
         !e.ctrlKey ||
@@ -253,7 +318,7 @@ function App() {
         return;
       if (e.key.toLowerCase() === "s") {
         e.preventDefault();
-        show("save");
+        if (match) show("save");
       }
       if (e.key.toLowerCase() === "o") {
         e.preventDefault();
@@ -261,7 +326,11 @@ function App() {
       }
       if (
         e.key.toLowerCase() === "z" &&
-        !(e.target instanceof HTMLInputElement)
+        history.current.length > 0 &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target instanceof HTMLSelectElement) &&
+        !(e.target instanceof HTMLElement && e.target.isContentEditable)
       ) {
         e.preventDefault();
         undo();
@@ -275,12 +344,25 @@ function App() {
     const t = setTimeout(() => notify(""), 2300);
     return () => clearTimeout(t);
   }, [notice]);
-  if (!ready) return <div className="loading">正在载入装备目录…</div>;
+  if (!ready)
+    return (
+      <div
+        className="loading"
+        data-theme={theme}
+        role="status"
+        aria-live="polite"
+      >
+        <Logo size={42} />
+        <div>
+          <strong>映彩</strong>
+          <span>正在载入装备目录…</span>
+        </div>
+      </div>
+    );
   return (
     <div className="workspace" data-theme={theme}>
       <header
         className="top"
-        data-tauri-drag-region
         onMouseDown={(e) => {
           if (!native || e.button !== 0) return;
           const t = e.target as HTMLElement;
@@ -294,7 +376,7 @@ function App() {
           void getCurrentWebviewWindow().toggleMaximize();
         }}
       >
-        <div className="brand" data-tauri-drag-region>
+        <div className="brand">
           <Logo size={30} />
           映彩
           <span className="brand-sub">CS2 回放换肤</span>
@@ -302,139 +384,173 @@ function App() {
         {match && (
           <>
             <span className="divider" />
-            <Button className="btn" onPress={() => open()}>
+            <button
+              type="button"
+              className="btn"
+              aria-label="导入回放"
+              title="导入回放 · Ctrl + O"
+              disabled={!!progress}
+              onClick={() => open()}
+            >
               <Folder />
-              导入回放
-            </Button>
-            <Button
+              <span className="btn-label">导入回放</span>
+            </button>
+            <button
+              type="button"
               className="btn who"
-              onPress={() => (match ? show("players") : open())}
+              title="选择玩家"
+              aria-label={
+                "选择玩家" + (player ? "，当前为 " + player.name : "")
+              }
+              onClick={() => (match ? show("players") : open())}
             >
               <UserRound />
               <span>{player?.name || "选择玩家"}</span>
               <ChevronDown />
-            </Button>
+            </button>
             <span className="map" title={match.file}>
               {match.info.map}
             </span>
           </>
         )}
         <div className="spacer" />
-        <Button
+        <button
+          type="button"
           className="icon theme"
           aria-label={theme === "dark" ? "切换亮色" : "切换暗色"}
-          onPress={() => update({ theme: theme === "dark" ? "light" : "dark" })}
+          title={theme === "dark" ? "切换亮色" : "切换暗色"}
+          onClick={() => update({ theme: theme === "dark" ? "light" : "dark" })}
         >
           {theme === "dark" ? <Sun /> : <Moon />}
-        </Button>
+        </button>
         {match && (
           <>
             <span className="divider theme-end" />
-            <Button className="btn" onPress={() => show("library")}>
+            <button
+              type="button"
+              className="btn"
+              aria-label="打开配置库"
+              title="配置库"
+              onClick={() => show("library")}
+            >
               <Layers />
-              配置库
+              <span className="btn-label">配置库</span>
               <ChevronDown />
-            </Button>
-            <Button className="btn" onPress={() => show("save")}>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              aria-label="保存配置"
+              title="保存配置 · Ctrl + S"
+              onClick={() => show("save")}
+            >
               <Save />
-              保存配置
-            </Button>
-            <Button className="btn primary" onPress={() => render()}>
+              <span className="btn-label">保存配置</span>
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              aria-label="导出 DEM"
+              title={player ? "导出当前玩家的 DEM" : "请先选择玩家"}
+              disabled={!!progress}
+              onClick={() => render()}
+            >
               <Download />
-              导出 DEM
-            </Button>
+              <span className="btn-label">导出 DEM</span>
+            </button>
           </>
         )}
         <WindowControls />
       </header>
       {match ? (
         <div className="panes">
-        <nav className="rail" aria-label="快捷操作">
-          <button
-            className="rail-btn"
-            title="导入回放 (Ctrl + O)"
-            aria-label="导入回放"
-            onClick={() => open()}
-          >
-            <Folder />
-          </button>
-          <button
-            className="rail-btn"
-            title="配置库"
-            aria-label="配置库"
-            onClick={() => show("library")}
-          >
-            <Layers />
-          </button>
-          <button
-            className="rail-btn"
-            title="保存配置 (Ctrl + S)"
-            aria-label="保存配置"
-            onClick={() => show("save")}
-          >
-            <Save />
-          </button>
-          <span className="rail-space" />
-          {history.current.length > 0 && (
+          <nav className="rail" aria-label="快捷操作">
+            <button
+              className="rail-btn"
+              title="导入回放 (Ctrl + O)"
+              aria-label="导入回放"
+              onClick={() => open()}
+            >
+              <Folder />
+            </button>
+            <button
+              className="rail-btn"
+              title="配置库"
+              aria-label="配置库"
+              onClick={() => show("library")}
+            >
+              <Layers />
+            </button>
+            <button
+              className="rail-btn"
+              title="保存配置 (Ctrl + S)"
+              aria-label="保存配置"
+              onClick={() => show("save")}
+            >
+              <Save />
+            </button>
+            <span className="rail-space" />
             <button
               className="rail-btn"
               title="撤销 (Ctrl + Z)"
               aria-label="撤销"
+              disabled={!history.current.length}
               onClick={undo}
             >
               <Undo2 />
             </button>
-          )}
-          <button
-            className="rail-btn"
-            title={theme === "dark" ? "切换亮色" : "切换暗色"}
-            aria-label="切换主题"
-            onClick={() => update({ theme: theme === "dark" ? "light" : "dark" })}
-          >
-            {theme === "dark" ? <Sun /> : <Moon />}
-          </button>
-          <button
-            className="rail-btn"
-            title="打开回放目录"
-            aria-label="打开回放目录"
-            onClick={() => folder(false)}
-          >
-            <FolderOpen />
-          </button>
-        </nav>
-        <Sidebar
-          team={team}
-          id={key}
-          side={side}
-          player={player}
-          selectSide={(side) => update({ side })}
-          select={select}
-        />
-        <Gallery
-          key={item.id}
-          item={item}
-          update={modify}
-          favorites={favorites}
-          has={player ? owned(player, side, key) : undefined}
-          star={(k) =>
-            update({
-              favorites: favorites.includes(k)
-                ? favorites.filter((x) => x !== k)
-                : [...favorites, k],
-            })
-          }
-        />
-        <Inspector
-          key={item.id + "-" + side}
-          item={item}
-          team={team}
-          side={side}
-          update={modify}
-          copy={() => {
-            change(put(draft, other(side), item));
-            notify("当前装备已复制到" + sideName(other(side)));
-          }}
-        />
+            <button
+              className="rail-btn"
+              title={theme === "dark" ? "切换亮色" : "切换暗色"}
+              aria-label="切换主题"
+              onClick={() =>
+                update({ theme: theme === "dark" ? "light" : "dark" })
+              }
+            >
+              {theme === "dark" ? <Sun /> : <Moon />}
+            </button>
+            <button
+              className="rail-btn"
+              title="打开回放目录"
+              aria-label="打开回放目录"
+              onClick={() => folder(false)}
+            >
+              <FolderOpen />
+            </button>
+          </nav>
+          <Sidebar
+            team={team}
+            id={key}
+            side={side}
+            player={player}
+            selectSide={(side) => update({ side })}
+            select={select}
+          />
+          <Gallery
+            key={item.id}
+            item={item}
+            update={modify}
+            favorites={favorites}
+            has={player ? owned(player, side, key) : undefined}
+            star={(k) =>
+              update({
+                favorites: favorites.includes(k)
+                  ? favorites.filter((x) => x !== k)
+                  : [...favorites, k],
+              })
+            }
+          />
+          <Inspector
+            key={item.id + "-" + side}
+            item={item}
+            team={team}
+            side={side}
+            update={modify}
+            copy={() => {
+              change(put(draft, other(side), item));
+              notify("当前装备已复制到" + sideName(other(side)));
+            }}
+          />
         </div>
       ) : (
         <Welcome onOpen={() => open()} />
@@ -461,12 +577,6 @@ function App() {
           </span>
         )}
         <div className="spacer" />
-        {history.current.length > 0 && (
-          <button title="撤销 · Ctrl + Z" onClick={undo}>
-            <Undo2 />
-            撤销
-          </button>
-        )}
         <button
           className="output"
           title="打开回放目录"
@@ -475,22 +585,39 @@ function App() {
           <FolderOpen />
           回放目录
         </button>
-        <span className="subtle" role="status">
+        <span
+          className={
+            "subtle save-status" + (status === "保存失败" ? " danger" : "")
+          }
+          role="status"
+          aria-live="polite"
+          title={status}
+        >
           {status}
         </span>
       </footer>
-      {notice && <div className="toast">{notice}</div>}
+      {notice && (
+        <div className="toast" role="status" aria-live="polite">
+          <CheckCircle2 />
+          {notice}
+        </div>
+      )}
       {drag && (
-        <div className="drag">
+        <div className="drag" role="status" aria-live="polite">
           <FileUp />
-          松开以载入回放
+          <span>松开以载入回放</span>
+          <small>支持 .dem、.dem.bz2 和 .zip</small>
         </div>
       )}
       {progress && (
         <Modal title={progress.label} styleName="small">
           <div className="line">
-            <progress max={100} value={progress.progress} />
-            {progress.progress}%
+            <progress
+              aria-label={progress.label}
+              max={100}
+              value={Math.min(100, Math.max(0, progress.progress))}
+            />
+            <span className="progress-value">{progress.progress}%</span>
           </div>
         </Modal>
       )}
@@ -541,17 +668,22 @@ function App() {
         <Result
           result={exported}
           close={close}
-          folder={() => folder(!exported.count)}
+          folder={() => folder(exported.count === undefined)}
         />
       )}
       {panel === "error" && (
         <Modal title="操作未完成" close={close}>
-          <p className="line error">
+          <p className="line error" role="alert">
             <CircleAlert />
             {error}
           </p>
           <div className="actions">
-            <button className="btn primary" onClick={close}>
+            <button
+              className="btn primary"
+              autoFocus
+              data-autofocus="true"
+              onClick={close}
+            >
               知道了
             </button>
           </div>
