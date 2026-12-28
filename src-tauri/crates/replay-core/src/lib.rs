@@ -20,6 +20,7 @@ pub mod entity;
 pub mod loadout;
 pub mod rewrite;
 pub mod schema;
+pub mod verify;
 
 pub use error::{ReplayError, Stage};
 pub use session::{ReplaySession, VerifiedDemo};

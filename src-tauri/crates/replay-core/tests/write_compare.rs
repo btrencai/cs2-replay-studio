@@ -13,10 +13,34 @@ use replay_core::types::{Selection, StickerPolicy};
 fn parse_palette(spec: &str) -> HashMap<(i32, i32), Selection> {
     let mut palette = HashMap::new();
     for ent in spec.split(';').filter(|x| !x.trim().is_empty()) {
+        // Optional sticker suffix after `|`: `|` = Clear, `|4,4963,0.1,-36` = Replace.
+        let (ent, stickers) = match ent.split_once('|') {
+            Some((a, b)) => (a, Some(b)),
+            None => (ent, None),
+        };
         let p: Vec<&str> = ent.split(',').map(|x| x.trim()).collect();
         if p.len() < 6 {
             continue;
         }
+        let stickers = match stickers {
+            None => StickerPolicy::Keep,
+            Some("") => StickerPolicy::Clear,
+            Some(s) => {
+                let mut v = Vec::new();
+                for item in s.split('/') {
+                    let q: Vec<&str> = item.split(',').map(|x| x.trim()).collect();
+                    if q.len() == 4 {
+                        v.push(replay_core::types::Sticker {
+                            slot: q[0].parse().unwrap(),
+                            id: q[1].parse().unwrap(),
+                            wear: q[2].parse().unwrap(),
+                            rotation: q[3].parse().unwrap(),
+                        });
+                    }
+                }
+                StickerPolicy::Replace(v)
+            }
+        };
         palette.insert(
             (p[0].parse().unwrap(), p[1].parse().unwrap()),
             Selection {
@@ -27,7 +51,7 @@ fn parse_palette(spec: &str) -> HashMap<(i32, i32), Selection> {
                 model: p.get(6).and_then(|x| x.parse().ok()).unwrap_or(0),
                 resource: p.get(7).and_then(|x| x.parse().ok()).unwrap_or(0),
                 subclass: p.get(8).and_then(|x| x.parse().ok()).unwrap_or(0),
-                stickers: StickerPolicy::Keep,
+                stickers,
             },
         );
     }
