@@ -25,7 +25,7 @@
 
 ## 开发与构建
 
-在 Windows x64 上准备 Rust stable（MSVC）、Visual Studio C++ Build Tools 与 Windows SDK、Bun、Node.js、Go 1.27 和 WebView2。使用 **Developer PowerShell for VS** 可直接加载 MSVC 和 SDK。首次构建需要联网下载依赖，版本由 `bun.lock`、`src-tauri/Cargo.lock`、`go.mod` 和 `go.sum` 固定。
+在 Windows x64 上准备 Rust stable（MSVC）、Visual Studio C++ Build Tools 与 Windows SDK、Bun、Node.js 和 WebView2。使用 **Developer PowerShell for VS** 可直接加载 MSVC 和 SDK。首次构建需要联网下载依赖，版本由 `bun.lock` 和 `src-tauri/Cargo.lock` 固定。
 
 在项目根目录运行下列 PowerShell 命令。正式构建会在根目录生成 `回放换肤桌面版.exe`。脚本优先复用本机 `.work` 中已有的工具链和缓存，首次克隆无需手动创建该目录。
 
@@ -48,7 +48,9 @@
 
 默认测试使用生成的输入验证压缩包处理和错误分支。如果提供 `-Demo`，集成测试在内存中验证回放往返，不会覆盖传入文件。
 
-仓库已包含 Go 协议绑定。只有修改 `internal/msg/replay.proto` 后，才需要安装 `protoc` 和 `protoc-gen-go`，并在项目根目录运行 `go generate ./internal/msg` 重新生成绑定。
+Rust 版协议绑定的来源是 `src-tauri/crates/replay-core/proto/replay.proto`，已生成并入库
+（`src-tauri/crates/replay-core/src/wire/generated.rs`）。普通构建只需 `prost`，不需要
+`protoc`；修改 proto 后用 `REPLAY_CORE_REGEN_PROTO=1` 并设置 `PROTOC` 重新生成。
 
 ### 代码结构
 
@@ -56,7 +58,7 @@
 | --- | --- |
 | `frontend/` | React + TypeScript、HeroUI、Lucide 与 Vite。三栏界面、配置迁移、参数编辑、主题和本地状态 |
 | `src-tauri/src/` | Rust 与 Tauri 2。桌面窗口、原生文件选择、压缩包、方案校验、阵营装备筛选、库存图片解码、会话和导出 |
-| `codec/` 与 `internal/` | 保留经实际回放验证的 Go Source 2 编解码器，解析实体增量、原主与持有关系、重建位流并回读核对。Rust 将它嵌入单个 EXE，首次导入时校验并释放到应用缓存。子进程仅通过管道与 Rust 通信 |
+| `src-tauri/crates/replay-core/` | 纯 Rust 的 Source 2 回放读写库：DEM 容器、实体解码、装备归属、换肤写入与回读校验。由桌面程序在进程内直接调用 |
 | `assets/` | 界面图标、装备与印花目录、刀具资源标识和第三方许可 |
 | `scripts/catalog.py` | 从本机提取的游戏物品定义和本地化文本重新生成刀具标识及印花目录 |
 

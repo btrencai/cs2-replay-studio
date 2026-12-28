@@ -2,12 +2,8 @@
 /*
 !/.gitignore
 !/.gitattributes
-!/*.go
-!/go.mod
-!/go.sum
 !/README.md
 !/LICENSE*
-!/internal/
 !/scripts/
 !/docs/
 !/assets/
@@ -30,6 +26,4 @@
 !/src-tauri/
 /src-tauri/target/
 /src-tauri/gen/
-/src-tauri/binaries/
 /src-tauri/.artifacts/
-!/codec/
