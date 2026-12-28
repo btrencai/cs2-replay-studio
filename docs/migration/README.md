@@ -1,13 +1,13 @@
 # Rust 后端迁移工作记录
 
 - 方案原文：[../rust-migration.md](../rust-migration.md)
-- 当前阶段：**0 · 冻结基线**
+- 当前阶段：**1 · 建立 Rust 库**（阶段 0 记录已归档）
 - 分支：`rust-migration`，基于 `1305dab38b6bef7247ebd3dd4ea36f61e8356468`
 
 | 阶段 | 状态 |
 | --- | --- |
-| 0 冻结基线 | 进行中（[baseline.md](baseline.md)） |
-| 1 建立 Rust 库 | 未开始 |
+| 0 冻结基线 | 已交付，样本清单等外部样本（[baseline.md](baseline.md)） |
+| 1 建立 Rust 库 | 进行中（[stage-1.md](stage-1.md)） |
 | 2 读写 DEM 容器 | 未开始 |
 | 3 恢复实体状态 | 未开始 |
 | 4 复现装备归属 | 未开始 |
@@ -22,4 +22,5 @@
 | --- | --- |
 | [baseline.md](baseline.md) | 冻结版本、源码度量、工具链快照与阶段 0 待补清单 |
 | [comparison-paths.md](comparison-paths.md) | 两条对比路径及对比报告字段草案 |
+| [stage-1.md](stage-1.md) | 阶段 1 进度：工作区、replay-core 骨架 |
 | [`scripts/migration/`](../../scripts/migration/README.md) | 基线复核与文件对比工具 |
