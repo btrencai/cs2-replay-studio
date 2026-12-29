@@ -29,10 +29,11 @@ export function Updates() {
     <>
       <button
         className="version"
+        aria-label={"版本 v" + currentVersion + "，检查更新"}
         title="版本信息与更新"
         onClick={() => show(true)}
       >
-        v{currentVersion} · {available ? "有新版本" : "检查更新"}
+        <span>{available ? "有新版" : "版本号"}</span>v{currentVersion}
       </button>
       {open && (
         <Modal title="版本与更新" close={() => show(false)} styleName="small">

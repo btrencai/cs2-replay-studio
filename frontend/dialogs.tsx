@@ -18,7 +18,7 @@ import {
   type Settings,
   type Plan,
   type Kind,
-  ownedSlots,
+  loadoutSlots,
   original,
   sideName,
   other,
@@ -41,7 +41,7 @@ export function Players({
     matches(p.name + " " + p.id, q),
   );
   const skinCount = (p: Player, side: 2 | 3) =>
-    ownedSlots(p, side).filter((slot) => original(p, side, slot)?.worn?.kit)
+    loadoutSlots(p, side).filter((slot) => original(p, side, slot)?.worn?.kit)
       .length;
   return (
     <Modal title="选择玩家" close={close} styleName="players">
@@ -64,10 +64,10 @@ export function Players({
             </span>
             <span className="push team-label">
               <b> T </b>
-              {ownedSlots(p, 2).length}
+              {loadoutSlots(p, 2).length}
               <em className="skin-count">皮肤 {skinCount(p, 2)}</em>　
               <b> CT </b>
-              {ownedSlots(p, 3).length}
+              {loadoutSlots(p, 3).length}
               <em className="skin-count">皮肤 {skinCount(p, 3)}</em>
             </span>
             {p.id === selected?.id ? <Check /> : <ChevronsRight />}
@@ -76,8 +76,7 @@ export function Players({
         {!options.length && <p className="empty">没有匹配的玩家</p>}
       </div>
       <p className="hint">
-        T、CT
-        各自列为本场该阵营拥有的装备种类（含刀和手套）与读取到的该阵营皮肤数。
+        装备栏中「—」表示本场未持有，可预设涂装。缺少装备槽记录时显示阵营默认位。
       </p>
     </Modal>
   );

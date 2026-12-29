@@ -96,6 +96,17 @@ fn karambit_with_sticker_array_does_not_fail() {
 }
 
 #[test]
+fn menu_only_weapon_is_excluded_from_export() {
+    let player: codec::Player = serde_json::from_value(json!({
+        "id": "1", "name": "p", "own": {"2": [59]}, "slots": {"2": {"15": 7}}
+    }))
+    .unwrap();
+    let edits = sample().prepare(&player).unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].item, 42);
+}
+
+#[test]
 fn plan_uses_actual_side_and_original_inventory() {
     let player: codec::Player =
         serde_json::from_value(json!({"id":"1","name":"p","own":{"2":[7,59,5030],"3":[42]}}))
@@ -267,6 +278,7 @@ fn single_finish_clears_stickers_and_reports_progress() {
             .find(|p| p.id == before.id)
             .unwrap();
         assert_eq!(before.own, current.own);
+        assert_eq!(before.slots, current.slots);
         let mut expected = serde_json::to_value(&before.skins).unwrap();
         if before.id == player.id {
             let ak = &current.skins[&2][&7];

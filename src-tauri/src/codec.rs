@@ -10,6 +10,8 @@ pub struct Player {
     pub id: String,
     pub name: String,
     pub own: BTreeMap<u8, Vec<u16>>,
+    #[serde(default)]
+    pub slots: replay_core::types::WeaponSlots,
     /// team -> item id -> the skin this player's owned item wears in this match.
     #[serde(default)]
     pub skins: BTreeMap<u8, BTreeMap<u16, WornSkin>>,
@@ -46,6 +48,7 @@ fn to_player(p: &replay_core::Player) -> Player {
         id: p.id.to_string(),
         name: p.name.clone(),
         own: p.own.clone(),
+        slots: p.slots.clone(),
         skins: p
             .skins
             .iter()

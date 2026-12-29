@@ -1,5 +1,12 @@
 import { useState, useEffect, useDeferredValue, useMemo } from "react";
-import { Pencil, Plus, X, Check, Undo2 } from "lucide-react";
+import {
+  Sticker as StickerIcon,
+  Pencil,
+  Plus,
+  X,
+  Check,
+  Undo2,
+} from "lucide-react";
 import { type Sticker, matches } from "./model";
 import { SearchBox, Picture, Modal, Numeric } from "./common";
 type Row = [number, string, string, string];
@@ -39,11 +46,13 @@ function concise(s: string) {
     .replace(/\s*\|\s*/g, " · ");
 }
 function StickerPicker({
+  noIcons,
   current,
   slot,
   onSave,
   close,
 }: {
+  noIcons: boolean;
   current?: Sticker;
   slot: number;
   onSave: (s: Sticker) => void;
@@ -74,7 +83,7 @@ function StickerPicker({
       />
       <div
         key={q}
-        className="sticker-gallery scroll"
+        className={"sticker-gallery scroll" + (noIcons ? " names" : "")}
         aria-busy={!rows.length && !failed}
       >
         {options.slice(0, visible).map(([id, cn, en]) => (
@@ -86,8 +95,9 @@ function StickerPicker({
             title={cn + " · #" + id + "  " + en}
             onClick={() => select({ ...choice, id })}
           >
-            <Picture asset={"s" + id} lazy />
+            {!noIcons && <Picture asset={"s" + id} lazy />}
             <span>{concise(cn)}</span>
+            {noIcons && <small>#{id}</small>}
           </button>
         ))}
         {options.length > visible && (
@@ -109,13 +119,13 @@ function StickerPicker({
         <div className="summary">
           {selected ? (
             <>
-              <Picture asset={"s" + selected[0]} />
+              {!noIcons && <Picture asset={"s" + selected[0]} />}
               <strong>
                 {selected[1]} · #{choice.id}
               </strong>
             </>
           ) : (
-            "选择一枚印花后应用，本枪原印花将被自定义方案替换。"
+            "选择印花后，可调整磨损和旋转角度。"
           )}
         </div>
         <div className="line">
@@ -174,10 +184,12 @@ function StickerPicker({
   );
 }
 export function Stickers({
+  noIcons,
   items,
   original,
   update,
 }: {
+  noIcons: boolean;
   items: Sticker[] | null;
   original: Sticker[];
   update: (items: Sticker[] | null) => void;
@@ -189,9 +201,14 @@ export function Stickers({
   return (
     <>
       <div className="section-title">
-        <h2>印花</h2>
+        <h2>
+          <StickerIcon />
+          印花
+        </h2>
         <span className="count">{list.length} / 5</span>
-        {items === null ? (
+        {!original.length ? (
+          <span className="push" />
+        ) : items === null ? (
           <span className="push subtle">保留原印花</span>
         ) : (
           <button
@@ -205,14 +222,14 @@ export function Stickers({
         )}
         <button
           className="text"
-          disabled={!list.length && items !== null}
+          disabled={!list.length}
           title="移除这把武器上的全部印花"
           onClick={() => update([])}
         >
           清空
         </button>
       </div>
-      <div className="slots">
+      <div className={list.length ? "slots" : "slots vacant"}>
         {[0, 1, 2, 3, 4].map((i) => {
           const x = list.find((s) => s.slot === i),
             name = x && rows.find((r) => r[0] === x.id)?.[1];
@@ -227,7 +244,7 @@ export function Stickers({
                 {x ? (
                   <>
                     <span className="sticker">
-                      <Picture asset={"s" + x.id} />
+                      {noIcons ? i + 1 : <Picture asset={"s" + x.id} />}
                     </span>
                     <span className="slot-name">
                       <strong>{name ? concise(name) : "#" + x.id}</strong>
@@ -243,7 +260,7 @@ export function Stickers({
                     <span className="add">
                       <Plus />
                     </span>
-                    添加印花
+                    {list.length ? "添加印花 " + (i + 1) : i + 1}
                   </>
                 )}
               </button>
@@ -259,12 +276,13 @@ export function Stickers({
             </div>
           );
         })}
-        {items?.length === 0 && (
+        {items?.length === 0 && original.length > 0 && (
           <p className="hint">导出时将移除本枪全部印花。</p>
         )}
       </div>
       {slot !== null && (
         <StickerPicker
+          noIcons={noIcons}
           current={list.find((x) => x.slot === slot)}
           slot={slot}
           close={() => edit(null)}

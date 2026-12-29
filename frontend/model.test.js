@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import {
   catalog,
-  groups,
+  weaponOrder,
+  loadoutSlots,
   original,
   ownedSlots,
   firstOwned,
@@ -21,7 +22,7 @@ import {
   applyWornSkins,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
-  const all = groups.flatMap((x) => x[1]);
+  const all = weaponOrder;
   expect(all.filter((id) => id === 42)).toHaveLength(1);
   const reachable = all.flatMap((id) =>
     id === 42 ? knives.map((k) => k.id) : [id],
@@ -45,6 +46,17 @@ test("presets round trip with exact side-specific parameters", () => {
     settings.draft,
   );
 });
+test("gallery mode persists separately from loadouts and older profiles default to thumbnails", () => {
+  const settings = initial();
+  expect(settings.galleryView).toBe("grid");
+  const restored = restore({ ...settings, galleryView: "list" });
+  expect(restored.galleryView).toBe("list");
+  expect(restored.draft).toEqual(settings.draft);
+  for (const galleryView of [undefined, null, "unknown"]) {
+    expect(restore({ ...settings, galleryView }).galleryView).toBe("grid");
+  }
+});
+
 test("legacy JSON applies to both teams, unspecified items remain untouched", () => {
   const p = readPlan([{ id: 7, kit: 302, wear: 0.2, seed: 123, keep: false }]);
   expect(p.teams[2].picks[7]).toEqual(p.teams[3].picks[7]);
@@ -196,4 +208,49 @@ test("only the edited gun is exported and switching finishes drops original stic
   expect(selectKit(custom, skin(custom)).stickers).toEqual(custom.stickers);
   expect(selectKit(custom, skin(ak)).stickers).toEqual([]);
   expect(preset().teams[2].picks[7].stickers).toEqual([]);
+});
+
+test("CT and T menus overlay the player's server slots without inventing held skins", () => {
+  const player = {
+    own: { 2: [4, 7, 515, 5030], 3: [16, 61, 515, 5030] },
+    slots: {
+      2: { 8: 33, 9: 19, 10: 25, 11: 26 },
+      3: {
+        2: 61,
+        3: 3,
+        4: 2,
+        5: 36,
+        8: 33,
+        9: 27,
+        10: 25,
+        11: 26,
+        15: 40,
+        16: 16,
+        17: 60,
+      },
+    },
+  };
+  const ct = loadoutSlots(player, 3);
+  expect(ct).toEqual([
+    16, 60, 10, 9, 40, 42, 5030, 61, 1, 36, 2, 3, 34, 33, 26, 25, 27,
+  ]);
+  expect(loadoutSlots(player, 2)).toEqual([
+    7, 13, 9, 40, 39, 42, 5030, 4, 1, 36, 2, 30, 17, 33, 19, 26, 25,
+  ]);
+  expect(ownedSlots(player, 3)).toEqual([16, 42, 5030, 61]);
+  expect(original(player, 3, 60)).toBeUndefined();
+  expect(sideAvailable(3, 10)).toBe(true);
+  expect(sideAvailable(2, 10)).toBe(false);
+  const other = { ...player, slots: { 3: { 2: 61, 17: 16 } } };
+  expect(loadoutSlots(other, 3)).not.toContain(27);
+  expect(loadoutSlots(other, 3)).toContain(23);
+});
+test("missing menu data uses team defaults plus confirmed items, never the global catalog", () => {
+  const player = { own: { 3: [16, 61, 42, 59, 5030, 31] } };
+  const ids = loadoutSlots(player, 3);
+  expect(ids.slice(0, 3)).toEqual([16, 60, 10]);
+  expect(ids.filter((id) => id === 42)).toHaveLength(1);
+  expect(ids).toContain(31);
+  expect(ids).not.toContain(7);
+  expect(loadoutSlots(player, 2)).not.toContain(10);
 });

@@ -25,7 +25,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp">
-  <img src=".github/assets/hero.webp" alt="CS2 Replay Studio 编辑器：左侧装备列表，中间涂装画廊，右侧外观设置">
+  <img src=".github/assets/hero.webp" alt="1.0.1 编辑器显示 CT 装备栏、M4A4 涂装和双方本场可换肤的装备">
 </picture>
 
 <div align="center">
@@ -37,7 +37,7 @@
 | **便携版** | [CS2ReplayStudio.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio.exe) |
 
 一个单文件 exe，放到任意可写的文件夹双击运行。需要 Windows 10 1809 及以上和 WebView2。<br>
-[全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
+[v1.0.1 更新说明](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.0.1) · [全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
 
 </div>
 
@@ -53,45 +53,39 @@
   </tr>
 </table>
 
-## 为什么是 CS2 Replay Studio
+## 1.0.1 有哪些变化
 
-- **按玩家还原本场装备。** 回放里的每一个玩家都能单独换装：切换匪方 / 警方，挑武器、刀具、手套、印花，调磨损、模板和旋转角度。
-- **只改自己的装备。** 编辑器按装备原主归属来替换：原主和当前持有者都匹配时才动手，捡来的队友或对手武器保持原样；确认不了原主就跳过。
-- **一份回放，一份新 DEM。** 导出时重新解析，通过包头、实体顺序、长度表、快照结构和逐字段校验，再把回放和同名 JSON 写进 `replays` 目录。
-- **什么都不用装。** 一个便携 exe，点开就能用；编辑和导出均可离线完成。
-- **想改哪把枪就改哪把。** 导入后所有装备默认保留，只导出主动修改的项目。
+- **按玩家查看装备。** 选好玩家，切换 T 或 CT，就能直接点选装备。修正了法玛斯的阵营归属，CT 同时装备 M4A4 和 M4A1-S 时会列出两把枪。回放未记录的槽位按阵营默认值补齐。
+- **更快挑选涂装。** 搜索框旁可以切换缩略图和紧凑列表。悬停看大图，单击直接装备。程序会记住显示偏好。上图展示没有本地库存图片时的列表模式。
+- **导出前核对修改。** 右侧清单可跳回对应阵营和武器。标有「仅配置」的项目会保存在方案里，不计入导出按钮上的数量。
 
-## 功能
+从旧版本升级时，关闭程序后在原目录替换 `CS2ReplayStudio.exe`，保留 `profiles` 和 `replays` 文件夹。
+
+## 界面一览
 
 <table>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/editor-dark.webp"><img src=".github/assets/editor.webp" alt="CS2 Replay Studio 编辑器界面，三栏布局"></picture><br><b>三栏编辑器</b><br>左侧装备列表，中间涂装画廊，右侧外观设置。换阵营、搜装备、对比涂装一步到位。</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/welcome-dark.webp"><img src=".github/assets/welcome.webp" alt="CS2 Replay Studio 欢迎页：选择回放文件，支持拖入 .dem、.dem.bz2、.zip"></picture><br><b>欢迎页</b><br>拖入回放，或按 Ctrl + O 选择。支持 .dem、.dem.bz2 和 zip。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/welcome-dark.webp"><img src=".github/assets/welcome.webp" alt="选择文件或拖入回放的欢迎页"></picture><br><b>导入回放</b><br>拖入 DEM、DEM.BZ2 或 ZIP 文件，或按 Ctrl + O 选择文件。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/editor-dark.webp"><img src=".github/assets/editor.webp" alt="AK-47 霓虹骑士、四枚原印花与跨阵营修改清单"></picture><br><b>调整外观</b><br>更换皮肤、调整磨损和模板，点击「恢复原样」可撤回当前装备的修改。</td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/library-dark.webp"><img src=".github/assets/library.webp" alt="配置库弹窗：快捷方案、我的配置、批量操作、导入导出 JSON"></picture><br><b>配置库</b><br>命名方案、快捷方案、批量复制、导入 / 导出 JSON。Ctrl + S 保存，Ctrl + Z 撤销。</td>
-    <td width="50%" valign="top"><b>磨损 · 模板 · 印花</b><br>磨损滑块 + 精确输入，模板编号，最多五个印花位。每个印花位可单独调磨损和旋转角度；「清空」「恢复原样」一键切换。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/stickers-dark.webp"><img src=".github/assets/stickers.webp" alt="搜索 Cloud9 印花并调整磨损与角度"></picture><br><b>编辑印花</b><br>按战队、年份或编号搜索印花，分别设置磨损和旋转角度。</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/library-dark.webp"><img src=".github/assets/library.webp" alt="配置库中的快捷方案、命名方案与批量操作"></picture><br><b>配置库</b><br>按 Ctrl + S 保存双方搭配。可以复制整套装备，也可以通过 JSON 分享。</td>
   </tr>
 </table>
-
-- **阵营独立**：匪方与警方各配一套。列表里的 T / CT 数字是该玩家在该阵营出现过的自有装备种类，左侧只显示本场自有装备，刀具合并为一个位置。
-- **只改某一把枪**：切到目标阵营点选那把枪的涂装，其他武器保持原样。
-- **印花**：枪械最多五个印花位，更换涂装会清空原印花。需要沿用时点击「恢复原印花」，也可以自行添加。
-- **配置迁移**：主题、收藏、草稿、已命名方案和最近选择的玩家 ID 保存到 `profiles/studio.json`。从配置库导出单个 JSON 即可分享搭配，旧版数组配置也能导入。
-- **主题**：浅色 / 深色两套，一键切换。
 
 ## 使用
 
 1. 把 `CS2ReplayStudio.exe` 放到可写的文件夹，双击打开。需要 WebView2，无需编译环境。
 2. 拖入一份 CS2 回放，或按 **Ctrl + O**。支持 `.dem`、`.dem.bz2`，以及包含单场 DEM / DEM.BZ2 的 ZIP；输入和解压后文件上限 768 MiB。
 3. 按名字或 Steam ID 选择玩家。工具栏可重新选择玩家。
-4. 在左上切换匪方与警方；默认查看「本场自有」，点击「显示全部装备」可浏览目录。皮肤无法识别时显示编号或原版提示。
-5. 选择涂装，调整磨损、模板和印花。选中「近战与手套」里的刀可在右侧切换刀型；选中手套后在中间按类型筛选。
+4. 在左上切换 T 和 CT，直接点装备。右侧短横线表示本场没有自有记录，仍可选涂装保存到配置。这类修改会标为「仅配置」，导出时跳过。
+5. 选择涂装，调整磨损、模板和印花。点刀后在右侧切换刀型，点手套后在中间按类型筛选。点击修改清单中的条目可跳回对应装备。
 6. 点击 **导出 DEM**。程序重新解析导出内容并校验，通过后把回放和同名 JSON 写入 EXE 旁的 `replays` 目录，完成后可复制 `playdemo` 命令。
 
 > 校验包含包头、实体顺序、长度表、快照结构和每个改写字段。游戏版本和回放协议会变化，程序内通过校验后，仍建议在对应版本的 CS2 中确认最终显示与拖动进度条后的播放效果。
 
-未找到游戏资源时，涂装以文字列表显示。中央预览使用本机库存的静态图片（模板、磨损与印花不会实时叠加到预览图上）。程序会自动搜索 Steam 库；如未找到，可将环境变量 `CS2_GAME_DIR` 指向含 `pak01_dir.vpk` 的 `game\csgo` 目录再启动。
+涂装搜索框右侧可切换图片和列表模式，程序会记住选择。鼠标悬停在涂装上即可看大图，点击装备，按 Esc 收起预览。找不到本地图片资源时自动使用文字列表。程序会自动搜索 Steam 库；如未找到，可将环境变量 `CS2_GAME_DIR` 指向含 `pak01_dir.vpk` 的 `game\csgo` 目录再启动。
 
 ## 常见问题
 
@@ -110,19 +104,19 @@
 <details>
 <summary><b>预览图和游戏里看到的不一样？</b></summary>
 
-中央展示的是本机库存静态图，模板、磨损与印花不会实时叠加。最终效果以对应版本的 CS2 里为准。
+缩略图与悬停预览使用本机库存静态图，模板、磨损与印花不会实时叠加。最终效果以对应版本的 CS2 里为准。
 </details>
 
 <details>
 <summary><b>需要联网吗？</b></summary>
 
-编辑、导出无需联网。点击底栏版本号，在弹窗中点「检查更新」会查询 GitHub 的最新正式版。可从「发布页」下载便携版，关闭旧版后替换 EXE，保留同目录的 `profiles` 和 `replays`。
+编辑、导出无需联网。点击版本号（编辑器左下角），在弹窗中点「检查更新」会查询 GitHub 的最新正式版。可从「发布页」下载便携版，关闭旧版后替换 EXE，保留同目录的 `profiles` 和 `replays`。
 </details>
 
 ## 配置与预览
 
-- **Ctrl + S** 保存包括两边装备的命名方案。**Ctrl + Z** 撤销最近一次装备修改。右下角按钮只复制当前装备，配置库可以整套复制。
-- 主题、收藏、草稿、已命名方案和最近选择的玩家 ID 保存在 `profiles/studio.json`；换电脑时带上 `profiles` 目录即可。
+- **Ctrl + S** 保存包括两边装备的命名方案。**Ctrl + Z** 撤销最近一次装备修改。双方都有的装备可以在右侧单件复制，配置库可以整套复制。
+- 主题、涂装显示模式、收藏、草稿、已命名方案和最近选择的玩家 ID 保存在 `profiles/studio.json`；换电脑时带上 `profiles` 目录即可。
 - 支持从配置库导入新版 JSON 和旧版数组配置；旧配置应用到双方，缺失项沿用原装备。也可以直接导入 `replays` 里生成的配套 JSON。
 - 内置 35 种武器（含宙斯）、20 种刀型、7 类共 89 款手套，合计 2,227 个涂装组合，另含 11,973 枚印花，是随版本提供的本地快照。
 - 枪械最多五个印花位，换涂装时清空旧印花，单独调整磨损或模板时保留原印花。导入已有方案时沿用其印花设置。
@@ -173,13 +167,13 @@
 推送到 `main` 会自动构建并发布一个预发布版本（标签形如 `v{run_number}-main.{attempt}`，不会覆盖正式版）。推送 `v` 开头的 Git 标签则创建正式发布：
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
-也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建 / 更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。正式标签或手动填写的名称包含 `-`（如 `v1.0.0-beta.1`）时自动标记为预发布。
+也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建 / 更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。正式标签或手动填写的名称包含 `-`（如 `v1.0.1-beta.1`）时自动标记为预发布。
 
-> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.0.0-beta.1` 形式。
+> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.0.1-beta.1` 形式。
 
 ## License
 

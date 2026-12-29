@@ -31,6 +31,11 @@ fn inspect_worn_skins_from_local_demo() {
     // CWeaponM4A1's missing definition-index quirk: the CT M4A4 skin is found.
     if let Some(p) = info.players.iter().find(|p| p.name == "renca1") {
         assert!(p.own[&3].contains(&16));
+        // Both M4s are equipped, but the player only held the M4A4.
+        assert_eq!(p.slots[&3][&16], 16);
+        assert_eq!(p.slots[&3][&17], 60);
+        assert_eq!(p.slots[&2][&9], 19);
+        assert!(!p.own[&3].contains(&60));
         let m4 = &p.skins[&3][&16];
         assert_eq!(m4.kit, 1266);
         assert!((m4.seed - 272.5517).abs() < 0.01);

@@ -461,28 +461,6 @@ form .actions {
 .sticker-edit .numeric {
   width: 5.6em;
 }
-.zoom {
-  width: 90vw;
-}
-.zoom .stage {
-  border-radius: 8px;
-  height: 67vh;
-  min-height: 0;
-}
-.main .hero.knife img {
-  width: 79%;
-  max-width: 54vh;
-  top: 61%;
-}
-.main .hero.compact img,
-.main .hero.glove img {
-  height: 83%;
-  top: 59%;
-}
-.zoom .hero img {
-  max-width: 115vh;
-  top: 50%;
-}
 progress {
   flex: 1;
   height: 1em;
@@ -538,18 +516,6 @@ progress {
         330px
       );
   }
-  .gallery {
-    gap: 8px;
-  }
-  .gallery-head {
-    padding: 0 0.76em;
-  }
-  .gallery-head h2 {
-    font-size: 1.14em;
-  }
-  .thumb {
-    width: 35%;
-  }
   .wear select {
     width: 42%;
     padding-left: 0.5em;
@@ -559,14 +525,8 @@ progress {
   }
 }
 @media (max-width: 1120px) {
-  .gallery {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
   .theme-end {
     display: none;
-  }
-  .gallery-head .search {
-    flex-basis: 41%;
   }
   .map {
     display: none;
@@ -576,9 +536,6 @@ progress {
   }
   .sticker-edit {
     font-size: 0.92em;
-  }
-  .stage-title h1 {
-    font-size: 23px;
   }
   .top .btn {
     padding: 0 0.53em;
@@ -604,19 +561,6 @@ progress {
   }
   .group {
     height: 30px;
-  }
-  .stage-title {
-    top: 11px;
-  }
-  .stage-title h1 {
-    font-size: 1.65em;
-  }
-  .stage {
-    height: 47%;
-  }
-  .hero img {
-    max-width: 62vh;
-    top: 57%;
   }
   .slot {
     height: clamp(49px, 7.55vh, 57px);
@@ -648,12 +592,6 @@ progress {
   }
   .who span {
     max-width: 68px;
-  }
-  .gallery-head .count {
-    display: none;
-  }
-  .gallery-head .search {
-    flex-basis: 46%;
   }
   .top .btn {
     font-size: 13px;

@@ -210,8 +210,8 @@ fn main() {
             if let Ok(Some(m)) = win.current_monitor() {
                 let size = m.work_area().size.to_logical::<f64>(m.scale_factor());
                 let _ = win.set_size(tauri::LogicalSize::new(
-                    (size.width - 48.).clamp(960., 1560.),
-                    (size.height - 68.).clamp(640., 1040.),
+                    (size.width - 48.).clamp(960., 1180.),
+                    (size.height - 68.).clamp(640., 780.),
                 ));
                 let _ = win.center();
             }

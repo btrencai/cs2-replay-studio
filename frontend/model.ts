@@ -45,11 +45,13 @@ export type Choice = {
 export type Team = { knife: number; picks: Record<number, Choice> };
 export type Plan = { version: 3; teams: Record<Side, Team> };
 export type Save = { name: string; plan: Plan; updated: number };
+export type GalleryView = "grid" | "list";
 export type Settings = {
   version: 3;
   draft: Plan;
   side: Side;
   theme: "dark" | "light";
+  galleryView: GalleryView;
   saved: Save[];
   favorites: string[];
   preferredPlayer?: string;
@@ -58,6 +60,7 @@ export type Player = {
   name: string;
   id: string;
   own: Partial<Record<Side, number[]>>;
+  slots?: Partial<Record<Side, Record<number, number>>>;
   skins?: Partial<Record<Side, Record<string, WornSkin>>>;
 };
 export type Match = {
@@ -70,21 +73,64 @@ export const guns: Record<number, Gun> = Object.fromEntries(
   catalog.map((g) => [g.id, g]),
 );
 export const isKnife = (id: number) => id >= 500 && id < 530;
-const CT_ONLY = new Set([3, 8, 16, 27, 32, 34, 38, 60, 61]);
-const T_ONLY = new Set([4, 7, 10, 11, 13, 17, 29, 30, 39]);
+const CT_ONLY = new Set([3, 8, 10, 16, 27, 32, 34, 38, 60, 61]);
+const T_ONLY = new Set([4, 7, 11, 13, 17, 29, 30, 39]);
 export const sideAvailable = (s: Side, id: number) =>
   id === 42 || id === 5030 || (s === 2 ? !CT_ONLY.has(id) : !T_ONLY.has(id));
 export const knives = catalog.filter((g) => isKnife(g.id));
-export const groups: [string, number[]][] = [
-  ["步枪", [7, 60, 16, 13, 9, 40]],
-  ["手枪", [4, 61, 1]],
-  ["近战与手套", [42, 5030]],
-  ["冲锋枪", [17, 34, 33, 23, 24, 19, 26]],
-  ["其他步枪", [8, 10, 39, 11, 38]],
-  ["其他手枪", [32, 36, 30, 3, 2, 63, 64]],
-  ["重型武器", [25, 27, 29, 35, 14, 28]],
-  ["其他装备", [31]],
+// Stable display order, independent of which weapon has been edited.
+export const weaponOrder = [
+  7, 16, 60, 10, 13, 9, 40, 8, 39, 11, 38, 42, 5030, 4, 61, 32, 1, 36, 2, 30, 3,
+  63, 64, 17, 34, 33, 23, 24, 19, 26, 25, 27, 29, 35, 14, 28, 31,
 ];
+// The server sends overrides, not a dense list. Fill the other positions
+// from the CS2 flexible_loadout_slot defaults in scripts/items/items_game.txt.
+// These IDs describe the buy menu only. They never imply ownership or a finish.
+const defaultSlots: Record<Side, Record<number, number>> = {
+  2: {
+    2: 4,
+    3: 2,
+    4: 36,
+    5: 30,
+    6: 1,
+    8: 24,
+    9: 25,
+    10: 23,
+    11: 19,
+    12: 17,
+    14: 13,
+    15: 7,
+    16: 40,
+    17: 39,
+    18: 9,
+  },
+  3: {
+    2: 32,
+    3: 2,
+    4: 36,
+    5: 3,
+    6: 1,
+    8: 24,
+    9: 25,
+    10: 23,
+    11: 19,
+    12: 34,
+    14: 10,
+    15: 60,
+    16: 40,
+    17: 8,
+    18: 9,
+  },
+};
+export function loadoutSlots(player: Player, side: Side) {
+  const overrides = player.slots?.[side];
+  const menu = new Set<number>();
+  for (const [slot, fallback] of Object.entries(defaultSlots[side])) {
+    const id = overrides?.[Number(slot)];
+    menu.add(id && guns[id] && sideAvailable(side, id) ? id : fallback);
+  }
+  return weaponOrder.filter((id) => menu.has(id) || owned(player, side, id));
+}
 export const sides = [2, 3] as const;
 export const sideName = (s: Side) => (s === 2 ? "匪方" : "警方");
 export const other = (s: Side) => (s === 2 ? 3 : 2);
@@ -114,7 +160,7 @@ function sourceId(p: Player | undefined, s: Side, slot: number) {
   );
 }
 export function ownedSlots(p: Player, side: Side) {
-  return groups.flatMap(([, ids]) => ids.filter((id) => owned(p, side, id)));
+  return weaponOrder.filter((id) => owned(p, side, id));
 }
 export type Original = {
   id: number;
@@ -144,12 +190,7 @@ export const firstOwned = (
   p: Player | undefined,
   s: Side,
 ): number | undefined => {
-  for (const [, ids] of groups) {
-    for (const id of ids) {
-      if (owned(p, s, id)) return id;
-    }
-  }
-  return undefined;
+  return weaponOrder.find((id) => owned(p, s, id));
 };
 // The preview can use the original finish without rewriting the item. This
 // preserves fractional seeds and attributes the editor does not represent.
@@ -243,6 +284,7 @@ export function initial(): Settings {
     draft: preset(),
     side: 2,
     theme: "light",
+    galleryView: "grid",
     saved: [],
     favorites: [],
   };
@@ -362,6 +404,7 @@ export function restore(raw: unknown): Settings {
   return {
     version: 3,
     theme: x.theme === "light" ? "light" : "dark",
+    galleryView: x.galleryView === "list" ? "list" : "grid",
     side: x.side === 3 ? 3 : 2,
     draft: readPlan(x.draft),
     favorites: x.favorites,

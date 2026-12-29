@@ -13,8 +13,8 @@ import {
   Sun,
   Moon,
   Save,
-  ShieldCheck,
-  UserRound,
+  ClipboardList,
+  UsersRound,
   FolderOpen,
   Undo2,
   FileUp,
@@ -29,6 +29,10 @@ import {
   equipped,
   owned,
   ownedSlots,
+  loadoutSlots,
+  guns,
+  skin,
+  type Side,
   sides,
   cleanWornStickers,
   firstOwned,
@@ -42,7 +46,8 @@ import {
   type Plan,
   type Choice,
 } from "./model";
-import { Gallery, Inspector, Sidebar } from "./editor";
+import { Inspector, Sidebar } from "./editor";
+import { Gallery } from "./gallery";
 import { Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
@@ -159,16 +164,39 @@ function App() {
   const initialItem = baseline ? equipped(baseline.teams[side], key) : pick;
   const item = pick.keep ? initialItem : pick;
   const drafts = useRef(new Map<string, Plan>());
-  const dirtyCount = player
-    ? sides.reduce(
-        (total, s) =>
-          total +
-          ownedSlots(player, s).filter(
-            (id) => !equipped(draft.teams[s], id).keep,
-          ).length,
-        0,
+  const edits = player
+    ? sides.flatMap((s) =>
+        loadoutSlots(player, s).flatMap((slot) => {
+          const choice = equipped(draft.teams[s], slot);
+          return choice.keep
+            ? []
+            : [{ side: s, slot, choice, exportable: owned(player, s, slot) }];
+        }),
       )
-    : 0;
+    : [];
+  // Quick links across both teams give way to the change list while editing.
+  const available =
+    player && (!edits.length || (!source && item.keep))
+      ? sides.flatMap((s) =>
+          ownedSlots(player, s).map((slot) => ({
+            side: s,
+            slot,
+            worn: original(player, s, slot)!,
+          })),
+        )
+      : [];
+  const dirtyCount = edits.filter((edit) => edit.exportable).length;
+  function switchSide(target: Side, slot?: number) {
+    if (!player || (target === side && slot === undefined)) return;
+    const menu = loadoutSlots(player, target);
+    const next =
+      slot ??
+      (menu.includes(key) && owned(player, target, key)
+        ? key
+        : (firstOwned(player, target) ?? menu[0]));
+    update({ side: target });
+    select(next);
+  }
   const activeJob = useRef<Channel<Progress> | null>(null);
   function track() {
     const job = new Channel<Progress>((event) => {
@@ -209,7 +237,7 @@ function App() {
       if (player) drafts.current.set(player.id, draft);
       history.current = [];
       const nextSide = firstOwned(p, side) !== undefined ? side : other(side);
-      select(firstOwned(p, nextSide) ?? 7);
+      select(firstOwned(p, nextSide) ?? loadoutSlots(p, nextSide)[0]);
       update({
         preferredPlayer: p.id,
         side: nextSide,
@@ -244,7 +272,7 @@ function App() {
         firstOwned(p, preferred.side) !== undefined
           ? preferred.side
           : other(preferred.side);
-      select(firstOwned(p, nextSide) ?? 7);
+      select(firstOwned(p, nextSide) ?? loadoutSlots(p, nextSide)[0]);
       update({
         preferredPlayer: p.id,
         side: nextSide,
@@ -304,6 +332,22 @@ function App() {
               {
                 id,
                 name: "renca1",
+                slots: {
+                  2: { 8: 33, 9: 19, 10: 25, 11: 26 },
+                  3: {
+                    2: 61,
+                    3: 3,
+                    4: 2,
+                    5: 36,
+                    8: 33,
+                    9: 27,
+                    10: 25,
+                    11: 26,
+                    15: 40,
+                    16: 16,
+                    17: 60,
+                  },
+                },
                 own: {
                   2: [4, 7, 515, 5030],
                   3: [16, 61, 515, 5030],
@@ -499,44 +543,53 @@ function App() {
           void getCurrentWebviewWindow().toggleMaximize();
         }}
       >
-        <div className="brand">
-          <Logo size={30} />
-          CS2 Replay Studio
-          <span className="brand-sub">CS2 回放换肤</span>
-        </div>
-        {match && (
-          <>
-            <span className="divider" />
-            <button
-              type="button"
-              className="btn"
-              aria-label="导入回放"
-              title="导入回放 · Ctrl + O"
-              disabled={!!progress}
-              onClick={() => open()}
-            >
-              <Folder />
-              <span className="btn-label">导入回放</span>
-            </button>
-            <button
-              type="button"
-              className="btn who"
-              title="选择玩家"
-              aria-label={
-                "选择玩家" + (player ? "，当前为 " + player.name : "")
-              }
-              onClick={() => (match ? show("players") : open())}
-            >
-              <UserRound />
-              <span>{player?.name || "选择玩家"}</span>
-              <ChevronDown />
-            </button>
-            <span className="map" title={match.file}>
-              {match.info.map}
+        {match && player ? (
+          <button
+            type="button"
+            className="who"
+            title={`切换玩家 · ${player.name} · ${match.file}`}
+            aria-label={"选择玩家，当前为 " + player.name}
+            onClick={() => show("players")}
+          >
+            <span className="avatar">
+              {Array.from(player.name)[0]?.toUpperCase()}
             </span>
-          </>
+            <span className="identity">
+              <strong>
+                {player.name}
+                <ChevronDown />
+              </strong>
+              <small>
+                {match.info.map} · {match.file}
+              </small>
+            </span>
+          </button>
+        ) : (
+          <div className="brand">
+            <Logo /> CS2 Replay Studio
+          </div>
         )}
         <div className="spacer" />
+        {match && (
+          <span
+            className={"save-status" + (status === "保存失败" ? " danger" : "")}
+            role="status"
+          >
+            {status}
+          </span>
+        )}
+        {match && (
+          <button
+            type="button"
+            className="icon"
+            aria-label="撤销"
+            title="撤销 · Ctrl + Z"
+            disabled={!history.current.length}
+            onClick={undo}
+          >
+            <Undo2 />
+          </button>
+        )}
         <button
           type="button"
           className="icon theme"
@@ -546,29 +599,16 @@ function App() {
         >
           {theme === "dark" ? <Sun /> : <Moon />}
         </button>
-        {match && (
+        {match ? (
           <>
-            <span className="divider theme-end" />
             <button
               type="button"
               className="btn"
-              aria-label="打开配置库"
-              title="配置库"
-              onClick={() => show("library")}
-            >
-              <Layers />
-              <span className="btn-label">配置库</span>
-              <ChevronDown />
-            </button>
-            <button
-              type="button"
-              className="btn"
-              aria-label="保存配置"
               title="保存配置 · Ctrl + S"
               onClick={() => show("save")}
             >
               <Save />
-              <span className="btn-label">保存配置</span>
+              保存配置
             </button>
             <button
               type="button"
@@ -577,15 +617,17 @@ function App() {
               title={
                 dirtyCount
                   ? "导出 " + dirtyCount + " 项装备修改"
-                  : "请先选择本场装备并修改外观"
+                  : "请先修改本场持有的装备"
               }
               disabled={!!progress || !dirtyCount}
               onClick={() => render()}
             >
               <Download />
-              <span className="btn-label">导出 DEM</span>
+              导出 DEM{dirtyCount > 0 && <b>{dirtyCount}</b>}
             </button>
           </>
+        ) : (
+          <Updates />
         )}
         <WindowControls />
       </header>
@@ -594,7 +636,7 @@ function App() {
           <nav className="rail" aria-label="快捷操作">
             <button
               className="rail-btn"
-              title="导入回放 (Ctrl + O)"
+              title="导入回放 · Ctrl + O"
               aria-label="导入回放"
               onClick={() => open()}
             >
@@ -602,39 +644,19 @@ function App() {
             </button>
             <button
               className="rail-btn"
+              title="选择玩家"
+              aria-label="切换玩家"
+              onClick={() => show("players")}
+            >
+              <UsersRound />
+            </button>
+            <button
+              className="rail-btn"
               title="配置库"
-              aria-label="配置库"
+              aria-label="打开配置库"
               onClick={() => show("library")}
             >
               <Layers />
-            </button>
-            <button
-              className="rail-btn"
-              title="保存配置 (Ctrl + S)"
-              aria-label="保存配置"
-              onClick={() => show("save")}
-            >
-              <Save />
-            </button>
-            <span className="rail-space" />
-            <button
-              className="rail-btn"
-              title="撤销 (Ctrl + Z)"
-              aria-label="撤销"
-              disabled={!history.current.length}
-              onClick={undo}
-            >
-              <Undo2 />
-            </button>
-            <button
-              className="rail-btn"
-              title={theme === "dark" ? "切换亮色" : "切换暗色"}
-              aria-label="切换主题"
-              onClick={() =>
-                update({ theme: theme === "dark" ? "light" : "dark" })
-              }
-            >
-              {theme === "dark" ? <Sun /> : <Moon />}
             </button>
             <button
               className="rail-btn"
@@ -644,6 +666,8 @@ function App() {
             >
               <FolderOpen />
             </button>
+            <span className="rail-space" />
+            <Updates />
           </nav>
           <Sidebar
             key={scope}
@@ -651,14 +675,7 @@ function App() {
             id={key}
             side={side}
             player={player}
-            selectSide={(s) => {
-              if (s === side) return;
-              update({ side: s });
-              if (player && !owned(player, s, key)) {
-                const next = firstOwned(player, s);
-                if (next !== undefined) select(next);
-              }
-            }}
+            selectSide={switchSide}
             select={select}
           />
           <Gallery
@@ -668,7 +685,9 @@ function App() {
             favorites={favorites}
             has={player ? owned(player, side, key) : undefined}
             source={source}
-            noIcons={native && !icons}
+            noIcons={!icons}
+            view={state.galleryView}
+            changeView={(galleryView) => update({ galleryView })}
             star={(k) =>
               update({
                 favorites: favorites.includes(k)
@@ -677,77 +696,87 @@ function App() {
               })
             }
           />
-          <Inspector
-            key={`inspector-${scope}-${item.id}`}
-            item={item}
-            team={team}
-            side={side}
-            update={modify}
-            source={source}
-            restore={() => modify(initialItem)}
-            copy={() => {
-              change(
-                put(draft, other(side), {
-                  ...item,
-                  keep: false,
-                  stickers:
-                    item.id >= 500
-                      ? null
-                      : (item.stickers ??
-                        cleanWornStickers(source?.worn?.stickers ?? [])),
-                }),
-              );
-              notify("当前装备已复制到" + sideName(other(side)));
-            }}
-          />
+          <div className="details">
+            <Inspector
+              noIcons={!icons}
+              canCopy={
+                !!player && loadoutSlots(player, other(side)).includes(key)
+              }
+              key={`inspector-${scope}-${item.id}`}
+              item={item}
+              team={team}
+              side={side}
+              update={modify}
+              source={source}
+              restore={() => modify(initialItem)}
+              copy={() => {
+                change(
+                  put(draft, other(side), {
+                    ...item,
+                    keep: false,
+                    stickers:
+                      item.id >= 500
+                        ? null
+                        : (item.stickers ??
+                          cleanWornStickers(source?.worn?.stickers ?? [])),
+                  }),
+                );
+                notify("当前装备已复制到" + sideName(other(side)));
+              }}
+            />
+            {available.length > 0 && (
+              <section className="changes available">
+                <h2>
+                  <Layers />
+                  本场可换肤 <span className="count">{available.length}</span>
+                </h2>
+                <div className="scroll">
+                  {available.map(({ side: s, slot, worn }) => (
+                    <button
+                      key={s + "-" + slot}
+                      onClick={() => switchSide(s, slot)}
+                      aria-current={
+                        s === side && slot === key ? "true" : undefined
+                      }
+                      title={"本场原装 · " + worn.name + " · " + worn.label}
+                    >
+                      <b className={"side-" + s}>{s === 2 ? "T" : "CT"}</b>
+                      <strong>{worn.name}</strong>
+                      <span>{worn.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+            {edits.length > 0 && (
+              <section className="changes">
+                <h2>
+                  <ClipboardList />
+                  修改清单 <span className="count">{edits.length}</span>
+                </h2>
+                <div className="scroll">
+                  {edits.map(({ side: s, slot, choice, exportable }) => (
+                    <button
+                      key={s + "-" + slot}
+                      onClick={() => switchSide(s, slot)}
+                      title={
+                        exportable ? "查看修改" : "本场未持有，仅保存到配置"
+                      }
+                    >
+                      <b className={"side-" + s}>{s === 2 ? "T" : "CT"}</b>
+                      <strong>{guns[choice.id].name}</strong>
+                      <span>{skin(choice).cn}</span>
+                      {!exportable && <small>仅配置</small>}
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
         </div>
       ) : (
         <Welcome onOpen={() => open()} />
       )}
-      <footer>
-        <button
-          title={match?.file ?? "导入 .dem、.zip 或 .bz2"}
-          onClick={() => open()}
-        >
-          <i className={"dot " + (match ? "ok" : "")} />
-          {match ? "已载入回放" : "拖入回放或点击导入"}
-        </button>
-        <span className="divider" />
-        <span>
-          <ShieldCheck />
-          {match
-            ? `已修改 ${dirtyCount} 件 · 跳过捡枪`
-            : "仅修改自有装备 · 跳过捡枪"}
-        </span>
-        {match && !icons && native && (
-          <span
-            className="no-icons"
-            title="可通过 CS2_GAME_DIR 指定 game/csgo 文件夹"
-          >
-            未找到 CS2 预览图
-          </span>
-        )}
-        <div className="spacer" />
-        <Updates />
-        <button
-          className="output"
-          title="打开回放目录"
-          onClick={() => folder(false)}
-        >
-          <FolderOpen />
-          回放目录
-        </button>
-        <span
-          className={
-            "subtle save-status" + (status === "保存失败" ? " danger" : "")
-          }
-          role="status"
-          aria-live="polite"
-          title={status}
-        >
-          {status}
-        </span>
-      </footer>
       {notice && (
         <div className="toast" role="status" aria-live="polite">
           <CheckCircle2 />

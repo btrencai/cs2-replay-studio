@@ -120,6 +120,7 @@ fn finish_info(
             id: crate::types::SteamId(p.id as u64),
             name: p.name,
             own: p.own,
+            slots: p.slots,
             skins: p.skins,
         })
         .collect();
@@ -358,6 +359,10 @@ fn walk_message_stream(
                         for (idx, created, paths) in &collected {
                             if let Some(e) = store.entities.get(idx) {
                                 let cname = crate::loadout::ownership::e_class_name(sc, e);
+                                if cname == crate::loadout::ownership::CTL {
+                                    ob.observe_slots(sc, e, *created, paths);
+                                    continue;
+                                }
                                 if crate::loadout::observe::watched_class(cname)
                                     && crate::loadout::observe::watch(sc, e, paths, *created)
                                 {

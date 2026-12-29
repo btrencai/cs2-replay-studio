@@ -10,6 +10,7 @@ use super::ownership::*;
 use crate::entity::lookup::{field_path_for_name, num, nvec, read_prop};
 use crate::entity::state::{Entity, EntityStore};
 use crate::schema::model::Schema;
+use crate::types::WeaponSlots;
 
 /// Per-player (by steam id) inventory of owned item slots and the player name.
 #[derive(Debug, Default, Clone)]
@@ -24,6 +25,7 @@ pub struct Inventory {
 #[derive(Debug, Default)]
 pub struct ObserveState {
     pub actors: HashMap<i64, Inventory>,
+    slots: HashMap<i64, WeaponSlots>,
     /// loose keys: (entity index, serial) -> (packet, entity id)  (Go `loose`)
     pub loose: HashMap<(i32, i32), (usize, i32)>,
     pub drops: HashSet<(usize, i32)>,
@@ -45,6 +47,50 @@ pub struct DeltaLog {
 impl ObserveState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // The controller carries the buy-menu overrides for BOTH teams. Never
+    // mix these into own: only verified weapon entities are safe to export.
+    pub fn observe_slots(
+        &mut self,
+        schema: &Schema,
+        e: &Entity,
+        created: bool,
+        paths: &[Vec<i32>],
+    ) {
+        const BASE: &str = "m_pInventoryServices.m_vecServerAuthoritativeWeaponSlots";
+        let Some(root) = field_path_for_name(schema, e, BASE) else {
+            return;
+        };
+        // Some controllers receive a Steam ID after the inventory snapshot.
+        if !created
+            && !paths.iter().any(|p| p.starts_with(&root))
+            && !field_path_for_name(schema, e, "m_steamID").is_some_and(|id| paths.contains(&id))
+        {
+            return;
+        }
+        let user = num(schema, e, "m_steamID");
+        let count = nvec(schema, e, BASE);
+        if user <= 0 || !(1..=128).contains(&count) {
+            return;
+        }
+        let mut slots = WeaponSlots::new();
+        for i in 0..count {
+            let field = |key: &str| num(schema, e, &format!("{BASE}.{i:04}.{key}"));
+            let (team, slot, item) = (field("unClass"), field("unSlot"), field("unItemDefIdx"));
+            if matches!(team, 2 | 3)
+                && matches!(slot, 2..=6 | 8..=12 | 14..=18)
+                && (1..=65535).contains(&item)
+            {
+                slots
+                    .entry(team as u8)
+                    .or_default()
+                    .insert(slot as u8, item as u16);
+            }
+        }
+        if !slots.is_empty() {
+            self.slots.insert(user, slots);
+        }
     }
 
     /// Go `observe(d, p)` — only the "inspect" behavior (no write mode).
@@ -149,6 +195,7 @@ impl ObserveState {
                     } else {
                         a.name.clone()
                     },
+                    slots: self.slots.get(id).cloned().unwrap_or_default(),
                     own: BTreeMap::from([(2u8, own2), (3u8, own3)]),
                     skins,
                 }
@@ -168,6 +215,7 @@ pub struct PlayerOwn {
     pub id: i64,
     pub name: String,
     pub own: BTreeMap<u8, Vec<u16>>,
+    pub slots: WeaponSlots,
     pub skins: BTreeMap<u8, BTreeMap<u16, crate::types::WornSkin>>,
 }
 

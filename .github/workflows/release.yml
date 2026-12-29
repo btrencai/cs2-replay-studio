@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, for example v1.0.0. Leave empty to build without publishing."
+        description: "Release tag, for example v1.0.1. Leave empty to build without publishing."
         required: false
         type: string
 
@@ -129,11 +129,14 @@ jobs:
 
             Windows x64 便携版。下载 `CS2ReplayStudio.exe` 并放到可写文件夹运行，需要已安装 WebView2。
 
-            - 导入 `.dem`、`.dem.bz2` 或 `.zip` 后按玩家查看 T / CT 本场自有装备
-            - 左侧选择刀具，右侧切换刀型。更换枪械涂装默认清除旧印花，可手动恢复
-            - 导入、改写、回读校验和保存均显示进度，底栏提供版本信息与手动更新检查
-            - 导出到程序旁的 `replays/` 目录，原回放不会被覆盖
-            - `SHA256SUMS.txt` 可用于校验下载文件完整性
+            ### 装备与涂装
+
+            - 选择玩家后，左侧直接列出 T 和 CT 的装备。修正法玛斯的阵营归属，支持同时显示 M4A4 和 M4A1-S。
+            - 涂装支持缩略图和紧凑列表。悬停放大，单击装备，重启后保留显示偏好。缺少本地 CS2 图片时自动显示列表。
+            - 右侧可跨阵营跳转，点击修改清单可返回对应装备。本场未持有的武器可保存到配置，导出时跳过。
+            - 收紧标题栏、装备行和印花槽间距，适配 960 × 640 小窗口。点击左下角版本号可检查更新。
+
+            **从旧版升级** 关闭程序，在原目录替换 EXE，保留 `profiles/` 和 `replays/`。导出会创建新 DEM，原回放保持不变。
 
             ### 下载
 

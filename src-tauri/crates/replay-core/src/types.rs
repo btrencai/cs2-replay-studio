@@ -32,6 +32,10 @@ pub struct WornSkin {
     pub stickers: Vec<Sticker>,
 }
 
+/// Team -> loadout position -> item definition. These are server overrides
+/// of the default buy menu, independent of entities seen in the replay.
+pub type WeaponSlots = BTreeMap<u8, BTreeMap<u8, u16>>;
+
 /// A player found in the replay, with the per-team list of item ids they owned.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Player {
@@ -39,6 +43,7 @@ pub struct Player {
     pub name: String,
     /// team (2 = T, 3 = CT) -> ordered list of item ids (weapon/knife/glove slots).
     pub own: BTreeMap<u8, Vec<u16>>,
+    pub slots: WeaponSlots,
     /// team -> item id -> the skin this player's owned item wears in this match.
     pub skins: BTreeMap<u8, BTreeMap<u16, WornSkin>>,
 }
