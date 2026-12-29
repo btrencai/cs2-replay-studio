@@ -168,18 +168,14 @@ cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.
 
 ## 自动构建与发布
 
-仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、`cargo fmt` 与 `cargo clippy` 检查、NSIS 安装包构建、Rust 测试，并生成 `SHA256SUMS.txt`。应用内更新依赖 Release 中同时存在 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt`，请勿改名或只上传其中一个。
+仓库只保留**一条发版规则**（配置在 [`.github/workflows/release.yml`](.github/workflows/release.yml)）：
 
-推送到 `main` 只运行构建验证并保留 workflow artifact，不再自动发布预发布版本。推送 `v` 开头的 Git 标签才会创建 Release：
+1. 向 `main` 分支推送代码（或在 GitHub **Actions → Build and Release → Run workflow** 手动运行，默认递增 `patch`，也可选 `minor` / `major`）。
+2. CI 以 `package.json` 的版本号为基准自动递增，同时改写 `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock`，并保证新版本号严格大于远端所有已有正式版标签。随后自动提交 `chore(release): vX.Y.Z [skip ci]` 并用 `GITHUB_TOKEN` 推回 `main`（不会二次触发工作流）。
+3. 在该版本提交上依次执行 Bun 安装、`tsc` 与前端测试、`cargo fmt --check`、`cargo clippy -D warnings`、NSIS 安装包构建和 Rust 测试。
+4. **全部检查通过后**才创建对应的 `vX.Y.Z` 标签和**正式版 Release**（自动设为 Latest），上传 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt` 并自动生成提交变更记录；测试或构建失败则不发布、不打标签。
 
-```powershell
-git tag v1.2.0
-git push origin v1.2.0
-```
-
-也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建 / 更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。正式标签或手动填写的名称包含 `-`（如 `v1.2.0-beta.1`）时自动标记为预发布。
-
-> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.2.0-beta.1` 形式（预发布不会出现在「检查更新」的正式版查询中）。
+`main` 上的多个发布任务通过 `concurrency` 串行排队执行，不会互相抢版本号。所有自动发布的正式版都会出现在应用内「检查更新」中；本地开发不需要手动修改四个版本文件或手动打标签。
 
 ## License
 

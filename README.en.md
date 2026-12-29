@@ -162,18 +162,14 @@ The release build talks to Rust through Tauri IPC — no HTTP server or database
 
 ## CI and releases
 
-The repo ships [`.github/workflows/release.yml`](.github/workflows/release.yml). On a Windows runner it installs Bun, runs the frontend check and tests, `cargo fmt` and `cargo clippy` checks, builds the NSIS installer, runs the Rust tests and generates `SHA256SUMS.txt`. In-app updates expect both `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt` on the Release; keep those names.
+Releases follow **one simple rule** in [`.github/workflows/release.yml`](.github/workflows/release.yml):
 
-Pushing to `main` runs build verification and keeps a workflow artifact without publishing a prerelease. Pushing a `v*` tag creates a Release:
+1. Push to `main` (or run **Actions → Build and Release → Run workflow** by hand, choosing `patch` by default or `minor` / `major`).
+2. CI bumps the version from `package.json` into `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` (always strictly above every existing stable remote `vX.Y.Z` tag) and commits `chore(release): vX.Y.Z [skip ci]` back to `main` with `GITHUB_TOKEN` (which does not re-trigger workflows).
+3. It then runs Bun install, `tsc`, frontend tests, `cargo fmt --check`, `cargo clippy -D warnings`, the NSIS installer build and Rust tests on that exact commit.
+4. **Only after everything passes** does `publish` create the `vX.Y.Z` tag and a **stable GitHub Release** marked Latest, with `CS2ReplayStudio-Setup.exe`, `SHA256SUMS.txt` and auto-generated release notes. Failed builds never publish or tag a release.
 
-```powershell
-git tag v1.2.0
-git push origin v1.2.0
-```
-
-You can also run **Actions → Build and Release → Run workflow** by hand: filling in `tag` creates/updates that tag's Release; leaving it empty only builds and keeps the workflow artifact. A tag or manually entered name containing `-` (e.g. `v1.2.0-beta.1`) is marked as a prerelease automatically.
-
-> When bumping the version, update `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together, then tag. For a prerelease use the `v1.2.0-beta.1` form (prereleases are not offered by stable update checks).
+Concurrent releases queue via `concurrency` so rapid pushes never race on version numbers. Every auto-published release is offered to the in-app updater. Local builds never rewrite version files or push tags.
 
 ## License
 

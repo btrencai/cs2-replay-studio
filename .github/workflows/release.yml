@@ -1,32 +1,108 @@
 name: Build and Release
 
+# Single release rule: every push to main automatically bumps the version,
+# tests and builds the NSIS installer, and publishes a stable GitHub Release.
 on:
   push:
     branches:
       - main
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Release tag, for example v1.0.1. Leave empty to build without publishing."
-        required: false
-        type: string
+      bump:
+        description: "Version part to bump (pushing to main always bumps patch)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}-${{ github.run_id }}
+  # Serialize main releases so two rapid pushes never race on version numbers.
+  group: release-main
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build Windows x64 release
+    name: Bump, test and build Windows x64 installer
     runs-on: windows-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      sha: ${{ steps.ver.outputs.sha }}
     steps:
-      - name: Checkout
+      - name: Checkout main
         uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Bump version and commit to main
+        id: ver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --tags --force origin
+
+          $pkg = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
+          $cur = [version]$pkg.version
+          $bump = "${{ inputs.bump }}"
+          if ([string]::IsNullOrWhiteSpace($bump)) { $bump = "patch" }
+          switch ($bump) {
+            "major" { $cand = [version]::new($cur.Major + 1, 0, 0) }
+            "minor" { $cand = [version]::new($cur.Major, $cur.Minor + 1, 0) }
+            default { $cand = [version]::new($cur.Major, $cur.Minor, $cur.Build + 1) }
+          }
+
+          # Never reuse or go below any existing stable vX.Y.Z tag on the remote.
+          $maxTag = $null
+          foreach ($t in (git tag --list "v*")) {
+            if ($t -match '^v\d+\.\d+\.\d+$') {
+              $tv = [version]($t.Substring(1))
+              if ($null -eq $maxTag -or $tv -gt $maxTag) { $maxTag = $tv }
+            }
+          }
+          while ($true) {
+            $tagRef = git rev-parse -q --verify "refs/tags/v$($cand.ToString())" 2>$null
+            if (($null -eq $maxTag -or $cand -gt $maxTag) -and [string]::IsNullOrEmpty($tagRef)) { break }
+            $cand = [version]::new($cand.Major, $cand.Minor, $cand.Build + 1)
+          }
+
+          $version = $cand.ToString()
+          $tag = "v$version"
+          Write-Output "Bumping $cur -> $version"
+
+          function Set-VersionInFile($path, $pattern, $newLine) {
+            $text = Get-Content -LiteralPath $path -Raw
+            if ([regex]::Matches($text, $pattern).Count -eq 0) { throw "Version pattern not found in $path" }
+            $newText = [System.Text.RegularExpressions.Regex]::new($pattern).Replace($text, $newLine, 1)
+            [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $path).Path, $newText, [System.Text.UTF8Encoding]::new($false))
+          }
+
+          Set-VersionInFile "package.json" '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
+          Set-VersionInFile "src-tauri/tauri.conf.json" '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
+          Set-VersionInFile "src-tauri/Cargo.toml" '(?m)^version = "[^"]+"' "version = `"$version`""
+          Set-VersionInFile "src-tauri/Cargo.lock" '(?m)(name = "replay-studio"\r?\nversion = ")[^"]+(")' "`${1}$version`${2}"
+
+          git add -- package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git commit -m "chore(release): $tag [skip ci]"
+          if ($LASTEXITCODE -ne 0) { throw "version bump commit failed" }
+          # Pushes made with GITHUB_TOKEN do not trigger new workflow runs, so no loop.
+          git push origin HEAD:main
+          if ($LASTEXITCODE -ne 0) { throw "pushing version bump to main failed (remote main moved; retry or push again)" }
+
+          $sha = (git rev-parse HEAD).Trim()
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -58,13 +134,14 @@ jobs:
 
       - name: Check and test
         env:
-          RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           bun run check
           if ($LASTEXITCODE -ne 0) { throw "Type check failed" }
           bun run test
+          if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed" }
 
       - name: Rust fmt and clippy
         shell: pwsh
@@ -114,13 +191,12 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
+    if: ${{ needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
-      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
+      RELEASE_TAG: ${{ needs.build.outputs.tag }}
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -132,7 +208,7 @@ jobs:
         uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.build.outputs.sha }}
           name: "CS2 Replay Studio ${{ env.RELEASE_TAG }}"
           body: |
             ## CS2 Replay Studio ${{ env.RELEASE_TAG }}
@@ -143,7 +219,7 @@ jobs:
 
             - 按玩家与 T/CT 阵营编辑装备外观，支持涂装缩略图/紧凑列表切换与本机库存图标预览。
             - 支持多槽印花磨损/角度调整、双方搭配复制、命名配置库与 JSON 导入导出。
-            - 应用内检查更新会直接下载安装包并校验 SHA-256 后启动覆盖升级；配置与草稿保存在用户数据目录，升级不丢失。
+            - 应用内「版本与更新」可直接下载安装包并校验 SHA-256 后覆盖升级；配置与草稿保存在用户数据目录，升级不丢失。
 
             **从便携版升级** 关闭旧版后直接运行本安装包。首次启动会把旧 EXE 旁的 `profiles` 配置复制到用户数据目录（原文件保留），旧 `replays` 仍留在原处。
 
@@ -158,5 +234,5 @@ jobs:
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
-          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
-          make_latest: ${{ env.IS_PRERELEASE == 'true' && 'false' || 'true' }}
+          prerelease: false
+          make_latest: true
