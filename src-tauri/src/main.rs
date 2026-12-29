@@ -62,19 +62,80 @@ fn share_plan(name: String, plan: plan::Plan) -> Result<String> {
         |_| {},
     )
 }
+/// Serve the sticker catalog from the binary's embedded copy so production
+/// builds do not ship a second 1.33 MB copy in `dist/assets`.
 #[tauri::command]
-fn open_folder(configs: bool) -> Result<()> {
-    let p = files::folder(if configs { "profiles" } else { "replays" })?;
-    Command::new("explorer.exe").arg(p).spawn().map_err(text)?;
+fn sticker_catalog() -> String {
+    include_str!("../../assets/stickers.json").to_owned()
+}
+fn open_target(target: &std::ffi::OsStr) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    let program = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    Command::new(program).arg(target).spawn().map_err(text)?;
     Ok(())
 }
 #[tauri::command]
+fn open_folder(configs: bool) -> Result<()> {
+    let p = files::folder(if configs { "profiles" } else { "replays" })?;
+    open_target(p.as_os_str())
+}
+#[tauri::command]
 fn open_releases() -> Result<()> {
-    Command::new("explorer.exe")
-        .arg("https://github.com/btrencai/cs2-replay-studio/releases/latest")
-        .spawn()
-        .map_err(text)?;
-    Ok(())
+    open_target(std::ffi::OsStr::new(
+        "https://github.com/btrencai/cs2-replay-studio/releases/latest",
+    ))
+}
+// Strict percent decoding for gear URLs produced by convertFileSrc.
+fn percent_decode(raw: &str) -> Option<String> {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hi = hex(*bytes.get(i.checked_add(1)?)?)?;
+            let lo = hex(*bytes.get(i.checked_add(2)?)?)?;
+            let byte = (hi << 4) | lo;
+            if byte.is_ascii_control() {
+                return None;
+            }
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+// Gear icon keys are single-token in-memory texture keys (never file paths), so
+// rejecting separators, dots, colons and whitespace rules out traversal and drive paths.
+fn valid_gear_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= 128
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+fn gear_key_from_uri_path(path: &str) -> Option<String> {
+    let raw = path.strip_prefix('/')?;
+    let decoded = percent_decode(raw)?;
+    if valid_gear_key(&decoded) {
+        Some(decoded)
+    } else {
+        None
+    }
 }
 #[tauri::command]
 async fn load_plan() -> Result<Option<Value>> {
@@ -192,17 +253,27 @@ fn main() {
         .manage(images)
         .register_asynchronous_uri_scheme_protocol("gear", move |_ctx, req, reply| {
             let textures = Arc::clone(&protocol);
-            let key = req.uri().path().trim_start_matches('/').to_string();
+            // Plain <img> loads do not need CORS headers; omit Access-Control-Allow-Origin
+            // so arbitrary web origins cannot read local game icons via gear.localhost.
+            let key = if req.method() == tauri::http::Method::GET {
+                gear_key_from_uri_path(req.uri().path())
+            } else {
+                None
+            };
             tauri::async_runtime::spawn_blocking(move || {
-                let png = textures.icon(&key);
-                let response = tauri::http::Response::builder()
-                    .header("Content-Type", "image/png")
-                    .header("Cache-Control", "private, max-age=86400")
-                    .header("Access-Control-Allow-Origin", "*")
-                    .status(if png.is_some() { 200 } else { 204 })
-                    .body(png.unwrap_or_default())
-                    .unwrap();
-                reply.respond(response)
+                let png = key.and_then(|key| textures.icon(&key));
+                let mut builder = tauri::http::Response::builder().status(match &png {
+                    Some(_) => 200,
+                    None => 404,
+                });
+                if png.is_some() {
+                    builder = builder
+                        .header("Content-Type", "image/png")
+                        .header("Cache-Control", "private, max-age=86400");
+                } else {
+                    builder = builder.header("Cache-Control", "no-store");
+                }
+                reply.respond(builder.body(png.unwrap_or_default()).unwrap())
             });
         })
         .setup(|app| {
@@ -227,6 +298,7 @@ fn main() {
             load_plan,
             open_folder,
             open_releases,
+            sticker_catalog,
             import_match,
             export_match
         ])

@@ -1,23 +1,41 @@
 use crate::Result;
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 const LIMIT: u64 = 768 << 20;
+const INITIAL_CAPACITY: u64 = 64 << 10;
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
 fn bounded(r: impl Read, size: u64) -> Result<Vec<u8>> {
-    if size > LIMIT {
+    bounded_to(r, size, LIMIT)
+}
+
+fn bounded_to(r: impl Read, size: u64, limit: u64) -> Result<Vec<u8>> {
+    if size > limit {
         return Err("回放解压后超过 768 MiB。".into());
     }
-    let mut data = Vec::with_capacity(size as usize);
-    r.take(LIMIT + 1)
+    // Member sizes come from untrusted archives: never preallocate them up front.
+    let mut data = Vec::with_capacity(size.min(INITIAL_CAPACITY).min(limit) as usize);
+    r.take(limit + 1)
         .read_to_end(&mut data)
         .map_err(|e| format!("读取失败，请检查压缩包。{e}"))?;
-    if data.len() as u64 > LIMIT {
+    if data.len() as u64 > limit {
         return Err("解压后超过 768 MiB。".into());
     }
     Ok(data)
+}
+
+// ZIP members are only read in memory (never written out by member name), and
+// unsafe archive paths are rejected outright.
+fn safe_member_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(['/', '\\'])
+        && !name.contains(['\\', ':', '\0'])
+        && !name.split('/').any(|part| part.is_empty() || part == "..")
 }
 // Count source bytes before bzip2 decompression. For ZIP this is the
 // uncompressed member length (a DEM or a BZ2 stream), never the archive size.
@@ -69,7 +87,8 @@ pub fn input(path: &Path, progress: impl FnMut(u8)) -> Result<Vec<u8>> {
                 .file_names()
                 .filter(|s| {
                     let n = s.to_ascii_lowercase();
-                    !n.starts_with("__macosx/")
+                    safe_member_name(s)
+                        && !n.starts_with("__macosx/")
                         && !n.split('/').next_back().unwrap_or("").starts_with("._")
                         && (n.ends_with(".dem") || n.ends_with(".dem.bz2"))
                 })
@@ -108,30 +127,41 @@ fn stamp() -> u128 {
         .unwrap_or_default()
         .as_millis()
 }
-fn fresh(path: &Path, data: &[u8], mut progress: impl FnMut(u8)) -> Result<()> {
-    let mut file = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(path)
-        .map_err(|e| format!("无法新建文件。{e}"))?;
+fn fresh(path: &Path, data: &[u8], mut progress: impl FnMut(u8)) -> io::Result<()> {
+    let mut file = OpenOptions::new().create_new(true).write(true).open(path)?;
     let write = data.chunks(1 << 20).try_fold(0usize, |done, chunk| {
         file.write_all(chunk)?;
         let done = done + chunk.len();
-        progress((done as u64 * 100 / data.len() as u64) as u8);
+        progress(if data.is_empty() {
+            100
+        } else {
+            (done as u64 * 100 / data.len() as u64) as u8
+        });
         Ok(done)
     });
     if let Err(e) = write.and_then(|_| file.sync_all()) {
         drop(file);
         let _ = fs::remove_file(path);
-        return Err(format!("写入失败。{e}"));
+        return Err(e);
     }
     Ok(())
 }
+
+fn candidate_base(dir: &Path, clean: &str) -> PathBuf {
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(
+        "{}_{}_{seq}_{}",
+        if clean.is_empty() { "loadout" } else { clean },
+        stamp(),
+        std::process::id()
+    ))
+}
+
 pub fn publish(
     name: &str,
     plan: &[u8],
     demo: Option<&[u8]>,
-    progress: impl FnMut(u8),
+    mut progress: impl FnMut(u8),
 ) -> Result<String> {
     let dir = folder(if demo.is_some() {
         "replays"
@@ -143,24 +173,57 @@ pub fn publish(
         .filter(|c| c.is_alphanumeric() || "_-".contains(*c))
         .take(36)
         .collect();
-    let base = dir.join(format!(
-        "{}_{}",
-        if clean.is_empty() { "loadout" } else { &clean },
-        stamp()
-    ));
-    let cfg = base.with_extension("json");
-    fresh(&cfg, plan, |_| {})?;
-    let path = if let Some(b) = demo {
-        let output = base.with_extension("dem");
-        if let Err(e) = fresh(&output, b, progress) {
-            let _ = fs::remove_file(cfg);
-            return Err(e);
+    // `create_new` guarantees no existing file is overwritten; retry on collisions.
+    for _ in 0..32 {
+        let base = candidate_base(&dir, &clean);
+        let cfg = base.with_extension("json");
+        match fresh(&cfg, plan, |_| {}) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("无法新建文件。{e}")),
         }
-        output
-    } else {
-        cfg
+        let path = if let Some(b) = demo {
+            let output = base.with_extension("dem");
+            if let Err(e) = fresh(&output, b, &mut progress) {
+                let _ = fs::remove_file(&cfg);
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    continue;
+                }
+                return Err(format!("写入失败。{e}"));
+            }
+            output
+        } else {
+            cfg
+        };
+        return Ok(path.to_string_lossy().replace('\\', "/"));
+    }
+    Err("无法分配唯一的导出文件名，请重试。".into())
+}
+fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
+    let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+        return Err("配置路径无效。".into());
     };
-    Ok(path.to_string_lossy().replace('\\', "/"))
+    for _ in 0..8 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!("{name}.{}.{seq}.tmp", std::process::id()));
+        let mut file = match OpenOptions::new().create_new(true).write(true).open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("保存配置失败。{e}")),
+        };
+        let written = file.write_all(data).and_then(|_| file.sync_all());
+        drop(file);
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("保存配置失败。{e}"));
+        }
+        if let Err(e) = fs::rename(&tmp, path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("保存配置失败。{e}"));
+        }
+        return Ok(());
+    }
+    Err("保存配置失败，请重试。".into())
 }
 pub fn settings() -> Result<PathBuf> {
     Ok(folder("profiles")?.join("studio.json"))
@@ -170,8 +233,64 @@ pub fn save(data: &[u8]) -> Result<()> {
         return Err("配置库超过 16 MiB，请先导出并整理旧配置。".into());
     }
     let path = settings()?;
-    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-    fs::write(&tmp, data)
-        .and_then(|_| fs::rename(&tmp, &path))
-        .map_err(|e| format!("保存配置失败。{e}"))
+    atomic_write(&path, data)
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_streams_small_initial_capacity_and_enforces_limit() {
+        assert_eq!(INITIAL_CAPACITY, 64 << 10);
+        let small = vec![7u8; 128 * 1024];
+        let out = bounded(&small[..], small.len() as u64).unwrap();
+        assert_eq!(out, small);
+        // Header size is rejected before any large allocation or read.
+        assert!(bounded(&small[..], LIMIT + 1).is_err());
+        // Under-reported member size still stops at LIMIT + 1 bytes.
+        assert!(bounded_to(io::repeat(1), 10, 1024).is_err());
+        assert!(bounded_to(&[1u8; 1024][..], 1024, 1024).is_ok());
+    }
+
+    #[test]
+    fn zip_member_names_reject_slip_paths() {
+        assert!(safe_member_name("folder/one.dem"));
+        for bad in [
+            "",
+            "../one.dem",
+            "folder/../one.dem",
+            "/abs/one.dem",
+            "C:/one.dem",
+            "folder\\..\\one.dem",
+            "a//b.dem",
+        ] {
+            assert!(!safe_member_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing_and_leaves_no_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "replay-studio-save-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("studio.json");
+        atomic_write(&target, b"first").unwrap();
+        atomic_write(&target, b"second").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"second");
+        let entries: Vec<_> = fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(entries.len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn candidate_names_are_unique_even_in_same_tick() {
+        let dir = Path::new("unused");
+        let a = candidate_base(dir, "loadout");
+        let b = candidate_base(dir, "loadout");
+        assert_ne!(a, b);
+    }
 }

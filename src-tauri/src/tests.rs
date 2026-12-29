@@ -207,6 +207,91 @@ fn raw_bzip_and_zip_use_the_same_data() {
 }
 
 #[test]
+fn gear_protocol_paths_require_safe_decoded_tokens() {
+    assert_eq!(gear_key_from_uri_path("/s4963").as_deref(), Some("s4963"));
+    assert_eq!(
+        gear_key_from_uri_path("/weapon_%61k47").as_deref(),
+        Some("weapon_ak47")
+    );
+    assert_eq!(percent_decode("a%2Fb%25c").as_deref(), Some("a/b%c"));
+    assert!(percent_decode("%FF%FE").is_none());
+    assert!(percent_decode("%00").is_none());
+
+    let long = format!("/{}", "a".repeat(129));
+    for bad in [
+        "/../s4963",
+        "/%2e%2e%2fsecret",
+        "/a%2Fb",
+        "/a/b",
+        "/C%3A%5Cevil",
+        "/C:evil",
+        "/a\\b",
+        "//s4963",
+        "/",
+        "",
+        "/%zz",
+        "/%",
+        "/%E0%A4",
+        "/bad%00key",
+        "/bad key",
+        "/%7f",
+    ] {
+        assert!(gear_key_from_uri_path(bad).is_none(), "{bad}");
+    }
+    assert!(gear_key_from_uri_path(&long).is_none());
+}
+
+#[test]
+fn zip_rejects_forged_oversize_member_and_slip_names() {
+    use zip::{write::SimpleFileOptions, ZipWriter};
+    let unique = format!(
+        "{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = std::env::temp_dir().join(format!("replay-studio-zip-{unique}"));
+    fs::create_dir(&dir).unwrap();
+
+    // 1) Forge the central-directory uncompressed size to 2 GiB (> 768 MiB LIMIT).
+    let zip_path = dir.join("bomb.zip");
+    let mut writer = ZipWriter::new(fs::File::create(&zip_path).unwrap());
+    writer
+        .start_file("one.dem", SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(b"PBDEMS2\0placeholder").unwrap();
+    writer.finish().unwrap();
+
+    let mut bytes = fs::read(&zip_path).unwrap();
+    let cd = bytes
+        .windows(4)
+        .position(|w| w == b"PK\x01\x02")
+        .expect("central directory header");
+    // Central header: compression method 8 (deflate) stays as written; uncompressed
+    // size field lives at cd + 24. Also patch local header size at offset 22.
+    bytes[cd + 24..cd + 28].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+    bytes[22..26].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+    fs::write(&zip_path, &bytes).unwrap();
+    assert!(files::input(&zip_path, |_| {}).is_err());
+
+    // 2) Traversal member name is filtered out; nothing is ever written to disk.
+    let evil_name = format!("evil-{unique}.dem");
+    let slip_path = dir.join("slip.zip");
+    let mut writer = ZipWriter::new(fs::File::create(&slip_path).unwrap());
+    writer
+        .start_file(format!("../{evil_name}"), SimpleFileOptions::default())
+        .unwrap();
+    writer.write_all(b"PBDEMS2\0placeholder").unwrap();
+    writer.finish().unwrap();
+    assert!(files::input(&slip_path, |_| {}).is_err());
+    assert!(!dir.parent().unwrap().join(&evil_name).exists());
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 #[ignore = "set REPLAY_STUDIO_DEMO to a local CS2 demo file"]
 fn real_replay_round_trip() {
     let source = std::env::var("REPLAY_STUDIO_DEMO").unwrap();
@@ -288,4 +373,12 @@ fn single_finish_clears_stickers_and_reports_progress() {
         }
         assert_eq!(expected, json!(current.skins));
     }
+}
+
+#[test]
+fn sticker_catalog_command_returns_valid_embedded_catalog() {
+    let raw = sticker_catalog();
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+    assert!(rows.len() > 10_000, "unexpected sticker catalog length");
+    assert_eq!(rows[0].as_array().map(|r| r.len()), Some(4));
 }
