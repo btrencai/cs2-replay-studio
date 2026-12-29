@@ -137,7 +137,7 @@
 # 仅运行检查和自动化测试
 .\build.ps1 -TestOnly
 
-# 附加真实回放的导入、导出和再次解析测试，示例路径替换为本机回放
+# 附加真实回放的导入、导出和再次解析测试（其中清印花用例需要样本含带印花的 T 方 AK）
 .\build.ps1 -TestOnly -Demo 'D:\Replays\match.dem'
 
 # 需要补充缓存依赖时使用
@@ -145,6 +145,12 @@
 ```
 
 默认测试用生成的输入验证压缩包处理和错误分支；提供 `-Demo` 时集成测试在内存中验证回放往返，不会覆盖传入文件。
+也可以单独运行与 CI 一致的 Rust 静态检查：
+
+```powershell
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+```
 
 协议绑定的来源是 `src-tauri/crates/replay-core/proto/replay.proto`，生成结果已入库（`src-tauri/crates/replay-core/src/wire/generated.rs`）。普通构建只需 `prost`，不需要 `protoc`；修改 proto 后用 `REPLAY_CORE_REGEN_PROTO=1` 并设置 `PROTOC` 重新生成。
 
@@ -162,9 +168,9 @@
 
 ## 自动构建与发布
 
-仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、便携 EXE 构建、Rust 测试，并生成 `SHA256SUMS.txt`。
+仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、`cargo fmt` 与 `cargo clippy` 检查、便携 EXE 构建、Rust 测试，并生成 `SHA256SUMS.txt`。
 
-推送到 `main` 会自动构建并发布一个预发布版本（标签形如 `v{run_number}-main.{attempt}`，不会覆盖正式版）。推送 `v` 开头的 Git 标签则创建正式发布：
+推送到 `main` 只运行构建验证并保留 workflow artifact，不再自动发布预发布版本。推送 `v` 开头的 Git 标签才会创建 Release：
 
 ```powershell
 git tag v1.0.1

@@ -37,6 +37,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable-x86_64-pc-windows-msvc
+          components: rustfmt, clippy
 
       - name: Cache Rust build
         uses: actions/cache@v6
@@ -46,7 +47,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-rust-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml') }}
+          key: ${{ runner.os }}-rust-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/build.rs', 'src-tauri/crates/replay-core/Cargo.toml', 'src-tauri/crates/replay-core/build.rs') }}
           restore-keys: |
             ${{ runner.os }}-rust-
 
@@ -64,6 +65,15 @@ jobs:
           bun run check
           if ($LASTEXITCODE -ne 0) { throw "Type check failed" }
           bun run test
+
+      - name: Rust fmt and clippy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw "cargo fmt check failed" }
+          cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
 
       - name: Build portable EXE
         shell: pwsh
@@ -104,13 +114,13 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: ${{ github.ref_type == 'tag' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || inputs.tag != '' }}
+    if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || format('v{0}-main.{1}', github.run_number, github.run_attempt)) }}
-      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') || (github.ref_type == 'branch' && !inputs.tag) }}
+      RELEASE_TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+      IS_PRERELEASE: ${{ contains(inputs.tag || github.ref_name, '-') }}
     steps:
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -131,10 +141,9 @@ jobs:
 
             ### 装备与涂装
 
-            - 选择玩家后，左侧直接列出 T 和 CT 的装备。修正法玛斯的阵营归属，支持同时显示 M4A4 和 M4A1-S。
-            - 涂装支持缩略图和紧凑列表。悬停放大，单击装备，重启后保留显示偏好。缺少本地 CS2 图片时自动显示列表。
-            - 右侧可跨阵营跳转，点击修改清单可返回对应装备。本场未持有的武器可保存到配置，导出时跳过。
-            - 收紧标题栏、装备行和印花槽间距，适配 960 × 640 小窗口。点击左下角版本号可检查更新。
+            - 按玩家与 T/CT 阵营编辑装备外观，支持涂装缩略图/紧凑列表切换与本机库存图标预览。
+            - 支持多槽印花磨损/角度调整、双方搭配复制、命名配置库与 JSON 导入导出。
+            - 本场皮肤草稿自动保存在本地 `profiles/studio.json`；下方为自动生成的提交变更记录。
 
             **从旧版升级** 关闭程序，在原目录替换 EXE，保留 `profiles/` 和 `replays/`。导出会创建新 DEM，原回放保持不变。
 

@@ -162,9 +162,9 @@ The release build talks to Rust through Tauri IPC — no HTTP server or database
 
 ## CI and releases
 
-The repo ships [`.github/workflows/release.yml`](.github/workflows/release.yml). On a Windows runner it installs Bun, runs the frontend check and tests, builds the portable exe, runs the Rust tests and generates `SHA256SUMS.txt`.
+The repo ships [`.github/workflows/release.yml`](.github/workflows/release.yml). On a Windows runner it installs Bun, runs the frontend check and tests, `cargo fmt` and `cargo clippy` checks, builds the portable exe, runs the Rust tests and generates `SHA256SUMS.txt`.
 
-Pushing to `main` builds and publishes a prerelease (tagged like `v{run_number}-main.{attempt}`, never overwriting a stable version). Pushing a `v*` tag creates a stable release:
+Pushing to `main` runs build verification and keeps a workflow artifact without publishing a prerelease. Pushing a `v*` tag creates a Release:
 
 ```powershell
 git tag v1.0.1

@@ -64,12 +64,17 @@ try {
     } else {
         Invoke-ProjectTool bun @('tauri','build','--no-bundle')
     }
-    $tests = @('test','--release','--locked','--workspace','--manifest-path','src-tauri/Cargo.toml')
     if ($Demo) {
         $env:REPLAY_STUDIO_DEMO = (Resolve-Path -LiteralPath $Demo).Path
-        $tests += @('--','--include-ignored')
     }
+    $tests = @('test','--release','--locked','--workspace','--manifest-path','src-tauri/Cargo.toml')
     Invoke-ProjectTool cargo $tests
+    if ($Demo) {
+        # Only run the real-demo Tauri tests driven by REPLAY_STUDIO_DEMO. Passing
+        # workspace --include-ignored would also trigger replay-core comparisons
+        # that require separate baseline env vars (EXPECTED / GO_EXPORT).
+        Invoke-ProjectTool cargo @('test','--release','--locked','-p','replay-studio','--bin','replay-studio','--manifest-path','src-tauri/Cargo.toml','--','--ignored')
+    }
     if ($TestOnly) { return }
     $output = Join-Path $PSScriptRoot 'CS2ReplayStudio.exe'
     Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\replay-studio.exe" -Destination $output -Force
