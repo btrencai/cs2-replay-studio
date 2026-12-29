@@ -115,10 +115,140 @@ pub fn input(path: &Path, progress: impl FnMut(u8)) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
+const APP_DATA_DIR: &str = "CS2 Replay Studio";
+const PROFILE_MIGRATION_LIMIT: u64 = 16 << 20;
+
+pub(crate) fn local_data_root() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .map(PathBuf::from)
+}
+
+fn normalized_dir(p: &Path) -> String {
+    p.components()
+        .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    normalized_dir(a) == normalized_dir(b)
+}
+
+fn uninstall_exe_parent(raw: &str) -> Option<PathBuf> {
+    let clean = raw.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let path_str = if let Some(rest) = clean.strip_prefix('"') {
+        rest.split('"').next()?
+    } else if let Some(idx) = clean.to_ascii_lowercase().find(".exe") {
+        &clean[..idx + 4]
+    } else {
+        clean
+    };
+    PathBuf::from(path_str)
+        .parent()
+        .map(std::path::Path::to_path_buf)
+}
+
+#[cfg(windows)]
+fn is_installed_dir(exe_dir: &Path) -> bool {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let Ok(uninstall) = RegKey::predef(hive)
+            .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Uninstall")
+        else {
+            continue;
+        };
+        for key_name in uninstall.enum_keys().filter_map(|k| k.ok()) {
+            let Ok(k) = uninstall.open_subkey(key_name) else {
+                continue;
+            };
+            let Ok(display) = k.get_value::<String, _>("DisplayName") else {
+                continue;
+            };
+            if display != APP_DATA_DIR {
+                continue;
+            }
+            if let Ok(loc) = k.get_value::<String, _>("InstallLocation") {
+                let clean = loc.trim().trim_matches('"').trim();
+                if !clean.is_empty() && same_dir(Path::new(clean), exe_dir) {
+                    return true;
+                }
+            }
+            if let Ok(uninst) = k.get_value::<String, _>("UninstallString") {
+                if uninstall_exe_parent(&uninst)
+                    .as_deref()
+                    .is_some_and(|d| same_dir(d, exe_dir))
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn is_installed_dir(_exe_dir: &Path) -> bool {
+    false
+}
+
+/// One-time, non-destructive copy of portable `profiles` files when a newly
+/// installed build moves configuration storage to the per-user data folder.
+/// Never overwrites files already present in the target profile folder.
+fn migrate_profiles_if_needed(exe_dir: &Path, target_profiles: &Path) -> std::io::Result<()> {
+    let legacy = exe_dir.join("profiles");
+    if target_profiles.join("studio.json").is_file() || !legacy.join("studio.json").is_file() {
+        return Ok(());
+    }
+    fs::create_dir_all(target_profiles)?;
+    let mut budget = PROFILE_MIGRATION_LIMIT;
+    for entry in fs::read_dir(&legacy)?.flatten() {
+        let src = entry.path();
+        if !src.is_file() {
+            continue;
+        }
+        let len = entry.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+        if len > budget {
+            continue;
+        }
+        let dst = target_profiles.join(entry.file_name());
+        if !dst.exists() {
+            fs::copy(&src, &dst)?;
+            budget -= len;
+        }
+    }
+    Ok(())
+}
+
 pub fn folder(name: &str) -> Result<PathBuf> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("无法定位程序目录。")?.join(name);
-    fs::create_dir_all(&dir).map_err(|e| format!("请将本工具放在可写入的文件夹。{e}"))?;
+    let exe_dir = exe.parent().ok_or("无法定位程序目录。")?;
+    let installed = is_installed_dir(exe_dir);
+    let dir = if installed {
+        local_data_root()
+            .map(|r| r.join(APP_DATA_DIR).join(name))
+            .unwrap_or_else(|| exe_dir.join(name))
+    } else {
+        exe_dir.join(name)
+    };
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建数据目录（{}）。{e}", dir.display()))?;
+    if installed && name == "profiles" {
+        migrate_profiles_if_needed(exe_dir, &dir)
+            .map_err(|e| format!("迁移原配置到用户目录失败。{e}"))?;
+    }
+    Ok(dir)
+}
+
+/// Directory for downloaded installer updates (always outside the install
+/// folder so an NSIS uninstall/upgrade never touches pending downloads).
+pub(crate) fn updates_folder() -> Result<PathBuf> {
+    let base = local_data_root().unwrap_or(std::env::temp_dir());
+    let dir = base.join(APP_DATA_DIR).join("updates");
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建更新下载目录。{e}"))?;
     Ok(dir)
 }
 fn stamp() -> u128 {
@@ -284,6 +414,61 @@ mod unit_tests {
         let entries: Vec<_> = fs::read_dir(&dir).unwrap().collect();
         assert_eq!(entries.len(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn uninstall_parent_and_profile_migration_preserve_portable_data() {
+        assert_eq!(
+            uninstall_exe_parent(r#""C:\Apps\CS2 Replay Studio\Uninstall.exe" /S"#),
+            Some(PathBuf::from(r"C:\Apps\CS2 Replay Studio"))
+        );
+        assert_eq!(
+            uninstall_exe_parent(r"C:\Apps\CS2 Replay Studio\Uninstall.exe -quiet"),
+            Some(PathBuf::from(r"C:\Apps\CS2 Replay Studio"))
+        );
+
+        let root = std::env::temp_dir().join(format!(
+            "replay-studio-migrate-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let exe_dir = root.join("legacy-app");
+        let legacy_profiles = exe_dir.join("profiles");
+        let target = root.join("appdata-profiles");
+        fs::create_dir_all(&legacy_profiles).unwrap();
+        fs::write(legacy_profiles.join("studio.json"), b"legacy-config").unwrap();
+        fs::write(legacy_profiles.join("extra.json"), b"extra").unwrap();
+
+        migrate_profiles_if_needed(&exe_dir, &target).unwrap();
+        assert_eq!(
+            fs::read(target.join("studio.json")).unwrap(),
+            b"legacy-config"
+        );
+        assert_eq!(fs::read(target.join("extra.json")).unwrap(), b"extra");
+        assert_eq!(
+            fs::read(legacy_profiles.join("studio.json")).unwrap(),
+            b"legacy-config"
+        );
+
+        // Never overwrite a profile that already exists in the target location.
+        fs::write(target.join("studio.json"), b"newer-target").unwrap();
+        fs::write(legacy_profiles.join("studio.json"), b"older-source").unwrap();
+        migrate_profiles_if_needed(&exe_dir, &target).unwrap();
+        assert_eq!(
+            fs::read(target.join("studio.json")).unwrap(),
+            b"newer-target"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "run against a temporary NSIS install directory via CS2_TEST_INSTALL_DIR"]
+    fn installed_registry_detection() {
+        let dir = std::env::var("CS2_TEST_INSTALL_DIR").expect("CS2_TEST_INSTALL_DIR");
+        assert!(
+            is_installed_dir(Path::new(&dir)),
+            "installed NSIS path must be recognized via uninstall registry metadata"
+        );
     }
 
     #[test]

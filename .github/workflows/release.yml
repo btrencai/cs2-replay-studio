@@ -75,18 +75,18 @@ jobs:
           cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
 
-      - name: Build portable EXE
+      - name: Build NSIS installer
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $env:Path = "$(Split-Path -Parent (Get-Command bun).Source);$env:Path"
-          & .\node_modules\.bin\tauri.exe build --no-bundle
-          if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
-          $exe = "src-tauri\target\release\replay-studio.exe"
-          if (-not (Test-Path -LiteralPath $exe)) { throw "replay-studio.exe was not produced" }
-          $output = Join-Path $PWD "CS2ReplayStudio.exe"
-          Copy-Item -LiteralPath $exe -Destination $output -Force
-          if (-not (Test-Path -LiteralPath $output)) { throw "CS2ReplayStudio.exe was not produced" }
+          & .\node_modules\.bin\tauri.exe build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { throw "tauri nsis build failed with exit code $LASTEXITCODE" }
+          $setup = Get-ChildItem "src-tauri\target\release\bundle\nsis\*-setup.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $setup) { throw "NSIS installer was not produced" }
+          $output = Join-Path $PWD "CS2ReplayStudio-Setup.exe"
+          Copy-Item -LiteralPath $setup.FullName -Destination $output -Force
+          if (-not (Test-Path -LiteralPath $output)) { throw "CS2ReplayStudio-Setup.exe was not produced" }
           Get-Item -LiteralPath $output | Format-List Name,Length
 
       - name: Run Rust tests
@@ -97,9 +97,9 @@ jobs:
       - name: Add checksum
         shell: pwsh
         run: |
-          $output = Join-Path $PWD "CS2ReplayStudio.exe"
+          $output = Join-Path $PWD "CS2ReplayStudio-Setup.exe"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLower()
-          $line = "$hash  CS2ReplayStudio.exe"
+          $line = "$hash  CS2ReplayStudio-Setup.exe"
           [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), $line + "`n", [System.Text.UTF8Encoding]::new($false))
 
       - name: Upload build artifact
@@ -107,7 +107,7 @@ jobs:
         with:
           name: cs2-replay-studio-windows-x64
           path: |
-            CS2ReplayStudio.exe
+            CS2ReplayStudio-Setup.exe
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -137,24 +137,24 @@ jobs:
           body: |
             ## CS2 Replay Studio ${{ env.RELEASE_TAG }}
 
-            Windows x64 便携版。下载 `CS2ReplayStudio.exe` 并放到可写文件夹运行，需要已安装 WebView2。
+            Windows x64 安装版。下载并运行 `CS2ReplayStudio-Setup.exe` 按提示安装（默认当前用户安装，无需管理员权限），需要 WebView2（缺失时安装器会引导安装）。
 
             ### 装备与涂装
 
             - 按玩家与 T/CT 阵营编辑装备外观，支持涂装缩略图/紧凑列表切换与本机库存图标预览。
             - 支持多槽印花磨损/角度调整、双方搭配复制、命名配置库与 JSON 导入导出。
-            - 本场皮肤草稿自动保存在本地 `profiles/studio.json`；下方为自动生成的提交变更记录。
+            - 应用内检查更新会直接下载安装包并校验 SHA-256 后启动覆盖升级；配置与草稿保存在用户数据目录，升级不丢失。
 
-            **从旧版升级** 关闭程序，在原目录替换 EXE，保留 `profiles/` 和 `replays/`。导出会创建新 DEM，原回放保持不变。
+            **从便携版升级** 关闭旧版后直接运行本安装包。首次启动会把旧 EXE 旁的 `profiles` 配置复制到用户数据目录（原文件保留），旧 `replays` 仍留在原处。
 
             ### 下载
 
             | 文件 | 说明 |
             | --- | --- |
-            | `CS2ReplayStudio.exe` | Windows x64 便携版 |
+            | `CS2ReplayStudio-Setup.exe` | Windows x64 NSIS 安装包 |
             | `SHA256SUMS.txt` | SHA-256 校验值 |
           files: |
-            dist/CS2ReplayStudio.exe
+            dist/CS2ReplayStudio-Setup.exe
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true

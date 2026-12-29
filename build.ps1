@@ -62,7 +62,7 @@ try {
     if ($TestOnly) {
         Invoke-ProjectTool bun @('run','build')
     } else {
-        Invoke-ProjectTool bun @('tauri','build','--no-bundle')
+        Invoke-ProjectTool bun @('tauri','build','--bundles','nsis')
     }
     if ($Demo) {
         $env:REPLAY_STUDIO_DEMO = (Resolve-Path -LiteralPath $Demo).Path
@@ -76,9 +76,19 @@ try {
         Invoke-ProjectTool cargo @('test','--release','--locked','-p','replay-studio','--bin','replay-studio','--manifest-path','src-tauri/Cargo.toml','--','--ignored')
     }
     if ($TestOnly) { return }
-    $output = Join-Path $PSScriptRoot 'CS2ReplayStudio.exe'
-    Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR\release\replay-studio.exe" -Destination $output -Force
-    Write-Host "Built $output"
+    $nsisDir = "$env:CARGO_TARGET_DIR\release\bundle\nsis"
+    $setup = Get-ChildItem -LiteralPath $nsisDir -Filter '*-setup.exe' -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (!$setup) { throw "NSIS installer was not produced under $nsisDir" }
+    $output = Join-Path $PSScriptRoot 'CS2ReplayStudio-Setup.exe'
+    Copy-Item -LiteralPath $setup.FullName -Destination $output -Force
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLower()
+    [System.IO.File]::WriteAllText(
+        (Join-Path $PSScriptRoot 'SHA256SUMS.txt'),
+        "$hash  CS2ReplayStudio-Setup.exe`n",
+        [System.Text.UTF8Encoding]::new($false)
+    )
+    Write-Host "Built installer $output"
 } finally {
     Pop-Location
     foreach ($item in (Get-ChildItem Env:)) {

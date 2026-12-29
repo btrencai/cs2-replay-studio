@@ -32,17 +32,17 @@ Reskin the weapons, knives, gloves and stickers in a replay, then export a new D
 
 ### Download
 
-| | Windows x64 |
-| --- | --- |
-| **Portable** | [CS2ReplayStudio.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio.exe) |
+|                             | Windows x64                                                                                                                   |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Installer (recommended)** | [CS2ReplayStudio-Setup.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio-Setup.exe) |
 
-A single portable exe — drop it in any writable folder and double-click. Needs Windows 10 1809 or later and WebView2.<br>
-[v1.0.1 release notes](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.0.1) · [All releases](https://github.com/btrencai/cs2-replay-studio/releases) · [Build from source](#building-from-source)
+NSIS installer, installs for the current user by default (no administrator rights needed) and creates Start Menu / desktop shortcuts. Needs Windows 10 1809 or later and WebView2 (the installer offers to download it if missing).<br>
+[v1.2.0 release notes](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.2.0) · [All releases](https://github.com/btrencai/cs2-replay-studio/releases) · [Build from source](#building-from-source)
 
 </div>
 
 > [!IMPORTANT]
-> The editor <b>only reads replays</b> and never touches your source file or game folder: exporting writes a new DEM to the `replays` folder next to the exe, and the original replay stays as it was. Replay processing stays local. Manual update checks and release links contact GitHub.
+> The editor <b>only reads replays</b> and never touches your source file or game folder: exporting writes a new DEM to the `replays` subfolder of the per-user data directory (the result dialog opens it directly), and the original replay stays as it was. Replay processing stays local. GitHub is contacted only for manual update checks, update downloads, or release links.
 
 <table align="center">
   <tr>
@@ -53,13 +53,13 @@ A single portable exe — drop it in any writable folder and double-click. Needs
   </tr>
 </table>
 
-## What's new in 1.0.1
+## What's new in 1.2.0
 
-- **See each player's loadout.** Choose a player, switch between T and CT, and select a weapon directly. The FAMAS now appears on CT. Both the M4A4 and M4A1-S appear when the player equips both. Missing slots use team defaults.
-- **Browse finishes faster.** Switch between thumbnails and a compact list next to the search box. Hover to preview and click to equip. The app remembers your preferred view. The screenshot above shows the list used when local inventory images are unavailable.
-- **Review changes before export.** Click a change to return to the weapon on the correct side. Config-only items stay in your saved loadout and are excluded from the export count.
+- **NSIS installer and per-user data folder.** Current-user install without admin rights. Configs, drafts and exported replays live under `%LOCALAPPDATA%\CS2 Replay Studio` (`profiles` and `replays`), surviving upgrades and reinstalls.
+- **In-app installer updates.** Click the version badge to check for stable releases, then download the official NSIS installer right inside the app with live progress. It verifies the release's `SHA256SUMS.txt` hash, starts the installer and quits so files can be replaced; you can still open the release page manually.
+- **Stability, compatibility and performance hardening.** Fixes CTransform bitstream desync, Snappy compression-flag mismatches and malformed-input overflows/slices; streams frames instead of buffering every decompressed frame; isolates corrupted saved configs instead of locking the whole library read-only.
 
-To upgrade, close the app and replace `CS2ReplayStudio.exe` in its current directory. Keep the `profiles` and `replays` folders.
+Upgrading from the old portable build: close it and run `CS2ReplayStudio-Setup.exe`. On first launch, existing `profiles` files next to the old exe are copied into the new user data folder without overwriting anything there; old `replays` folders stay where they are.
 
 ## Screenshots
 
@@ -76,12 +76,12 @@ To upgrade, close the app and replace `CS2ReplayStudio.exe` in its current direc
 
 ## Usage
 
-1. Put `CS2ReplayStudio.exe` in a writable folder and double-click it. Needs WebView2; no build tools required.
+1. Run `CS2ReplayStudio-Setup.exe` and launch the app from the Start Menu or desktop shortcut. Needs WebView2; no build tools required.
 2. Drop in a CS2 replay, or press **Ctrl + O**. Supports `.dem`, `.dem.bz2`, and ZIP files containing a single DEM / DEM.BZ2; input and unpacked size are capped at 768 MiB.
 3. Pick a player by name or Steam ID. You can change player from the toolbar.
 4. Switch between T and CT at the top left and select a weapon. A dash means the replay has no confirmed instance owned by this player. You can save a finish for that weapon in a config. The DEM export skips it.
 5. Pick a skin and tune wear, pattern and stickers. Select the knife row to change the model on the right, or gloves to filter by type in the middle. Click a change to jump back to that item.
-6. Click **Export DEM**. The app re-parses the result and validates it, then writes the replay and same-named JSON into the `replays` folder next to the exe and offers the `playdemo` command.
+6. Click **Export DEM**. The app re-parses the result and validates it, then writes the replay and same-named JSON into the per-user `replays` folder and offers the `playdemo` command or an **Open folder** button.
 
 > Validation covers the file header, entity order, length tables, snapshot structure and every rewritten field. Game versions and the replay protocol change, so after it passes in-app you should still confirm the look and playback after seeking in a matching CS2 version.
 
@@ -92,7 +92,7 @@ Use the buttons beside the finish search field to switch between thumbnails and 
 <details>
 <summary><b>Does exporting change my original replay or game folder?</b></summary>
 
-No. The editor only reads the input replay and local inventory images; exporting writes a new DEM (with a same-named JSON) into the `replays` folder next to the exe. Your input is never overwritten and your game folder is never touched.
+No. The editor only reads the input replay and local inventory images; exporting writes a new DEM (with a same-named JSON) into the `replays` subfolder of the per-user data folder. Your input is never overwritten and your game folder is never touched.
 </details>
 
 <details>
@@ -110,13 +110,13 @@ Thumbnails and hover previews use static images from your local inventory. Patte
 <details>
 <summary><b>Does it need the network?</b></summary>
 
-Editing and exporting work offline. Click the version number at the bottom left of the editor and choose Check for updates to query the latest stable GitHub release. Close the editor before replacing the portable EXE and keep the profiles and replays folders.
+Editing and exporting work offline. Click the version number at the bottom left of the editor and choose Check for updates to query the latest stable GitHub release. With a newer installer available, **Download and install** downloads it in-app, verifies SHA-256 and launches setup. Configs and exports live under `%LOCALAPPDATA%\CS2 Replay Studio` and survive in-place upgrades.
 </details>
 
 ## Config and preview
 
 - **Ctrl + S** saves a named config covering both sides. **Ctrl + Z** undoes the last gear change. The right pane lets you copy a shared item to the other side. The library can copy whole sets.
-- Theme, gallery view, favorites, draft, named configs and the last chosen player ID are saved in `profiles/studio.json`; take the `profiles` folder to another PC.
+- Theme, gallery view, favorites, draft, named configs and the last chosen player ID are saved in `profiles/studio.json` under `%LOCALAPPDATA%\CS2 Replay Studio\profiles`; take that `profiles` folder to another PC.
 - Import new-style JSON and old array-format configs from the library; old configs apply to both sides and missing items keep their original gear. You can also import the JSON that was generated alongside a replay in `replays`.
 - Bundled: 35 weapons (Zeus included), 20 knife types, 7 categories with 89 gloves — 2,227 skin combos plus 11,973 stickers. All from a local snapshot shipped with the release.
 - A gun has up to five sticker slots; selecting a new finish clears the original stickers. After adding one, each slot has its own wear and rotation. "Clear" removes all stickers; "Restore" goes back to the replay's originals.
@@ -125,10 +125,10 @@ Editing and exporting work offline. Click the version number at the bottom left 
 
 On Windows x64 install Rust stable (MSVC), Visual Studio C++ Build Tools and Windows SDK, Bun, Node.js and WebView2. Use **Developer PowerShell for VS** to get the MSVC toolchain and SDK on PATH. The first build downloads dependencies; versions are pinned by `bun.lock` and `src-tauri/Cargo.lock`.
 
-Run these PowerShell commands from the repo root. A release build writes `CS2ReplayStudio.exe` to the root; the script reuses any toolchain and cache already in `.work`, and a fresh clone needs no manual setup.
+Run these PowerShell commands from the repo root. A release build writes the NSIS installer `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt` to the root (the original named bundle stays in `src-tauri/target/release/bundle/nsis/`); the script reuses any toolchain and cache already in `.work`.
 
 ```powershell
-# check, test and build the portable exe
+# check, test and build the NSIS installer
 .\build.ps1
 
 # dev build with Vite hot reload
@@ -150,30 +150,30 @@ The protocol bindings come from `src-tauri/crates/replay-core/proto/replay.proto
 
 ### Code layout
 
-| Folder | Responsibility |
-| --- | --- |
-| `frontend/` | React + TypeScript, HeroUI, Lucide and Vite. Three-pane UI, config migration, parameter editing, themes and local state |
-| `src-tauri/src/` | Rust and Tauri 2. Desktop window, native file picker, archives, plan validation, side-aware gear filtering, inventory image decoding, session and export |
+| Folder                          | Responsibility                                                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `frontend/`                     | React + TypeScript, Lucide and Vite. Three-pane UI, config migration, parameter editing, themes and local state                                                          |
+| `src-tauri/src/`                | Rust and Tauri 2. Desktop window, native file picker, archives, plan validation, side-aware gear filtering, inventory image decoding, session and export                 |
 | `src-tauri/crates/replay-core/` | Pure-Rust Source 2 replay read/write library: DEM container, entity decoding, item ownership, skin writes and read-back validation. Called in-process by the desktop app |
-| `assets/` | UI icons, weapon and sticker catalog, knife resource ids and third-party notices |
-| `scripts/catalog.py` | Regenerates knife ids and the sticker catalog from local game item definitions and localized text |
+| `assets/`                       | UI icons, weapon and sticker catalog, knife resource ids and third-party notices                                                                                         |
+| `scripts/catalog.py`            | Regenerates knife ids and the sticker catalog from local game item definitions and localized text                                                                        |
 
 The release build talks to Rust through Tauri IPC — no HTTP server or database for local use. In dev, Vite listens only on loopback. Git tracks only source, manifests, lockfiles and build material; replays, profiles, build outputs, game resources and local toolchains are excluded. The demoinfocs-derived code's license is in [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) and [third-party notices](assets/licenses.txt).
 
 ## CI and releases
 
-The repo ships [`.github/workflows/release.yml`](.github/workflows/release.yml). On a Windows runner it installs Bun, runs the frontend check and tests, `cargo fmt` and `cargo clippy` checks, builds the portable exe, runs the Rust tests and generates `SHA256SUMS.txt`.
+The repo ships [`.github/workflows/release.yml`](.github/workflows/release.yml). On a Windows runner it installs Bun, runs the frontend check and tests, `cargo fmt` and `cargo clippy` checks, builds the NSIS installer, runs the Rust tests and generates `SHA256SUMS.txt`. In-app updates expect both `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt` on the Release; keep those names.
 
 Pushing to `main` runs build verification and keeps a workflow artifact without publishing a prerelease. Pushing a `v*` tag creates a Release:
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-You can also run **Actions → Build and Release → Run workflow** by hand: filling in `tag` creates/updates that tag's Release; leaving it empty only builds and keeps the workflow artifact. A tag or manually entered name containing `-` (e.g. `v1.0.1-beta.1`) is marked as a prerelease automatically.
+You can also run **Actions → Build and Release → Run workflow** by hand: filling in `tag` creates/updates that tag's Release; leaving it empty only builds and keeps the workflow artifact. A tag or manually entered name containing `-` (e.g. `v1.2.0-beta.1`) is marked as a prerelease automatically.
 
-> When bumping the version, update `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together, then tag. For a prerelease use the `v1.0.1-beta.1` form.
+> When bumping the version, update `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `src-tauri/Cargo.lock` together, then tag. For a prerelease use the `v1.2.0-beta.1` form (prereleases are not offered by stable update checks).
 
 ## License
 

@@ -32,17 +32,17 @@
 
 ### 下载
 
-| | Windows x64 |
-| --- | --- |
-| **便携版** | [CS2ReplayStudio.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio.exe) |
+|                    | Windows x64                                                                                                                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| **安装版（推荐）** | [CS2ReplayStudio-Setup.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio-Setup.exe) |
 
-一个单文件 exe，放到任意可写的文件夹双击运行。需要 Windows 10 1809 及以上和 WebView2。<br>
-[v1.0.1 更新说明](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.0.1) · [全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
+NSIS 安装程序，默认安装到当前用户目录（无需管理员权限），自动创建开始菜单与桌面快捷方式。需要 Windows 10 1809 及以上和 WebView2（缺失时安装器会引导安装）。<br>
+[v1.2.0 更新说明](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.2.0) · [全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
 
 </div>
 
 > [!IMPORTANT]
-> 编辑器<b>只读回放</b>，从不改动你的原始文件和游戏目录：导出会写一份新的 DEM 到程序旁的 `replays` 目录，原回放原样保留。回放与配置均在本地处理。仅在手动检查更新或打开发布页时访问 GitHub。
+> 编辑器<b>只读回放</b>，从不改动你的原始文件和游戏目录：导出会写一份新的 DEM 到用户数据目录的 `replays` 子目录（导出完成弹窗可一键打开），原回放原样保留。回放与配置均在本地处理。仅在手动检查更新、下载更新或打开发布页时访问 GitHub。
 
 <table align="center">
   <tr>
@@ -53,13 +53,13 @@
   </tr>
 </table>
 
-## 1.0.1 有哪些变化
+## 1.2.0 有哪些变化
 
-- **按玩家查看装备。** 选好玩家，切换 T 或 CT，就能直接点选装备。修正了法玛斯的阵营归属，CT 同时装备 M4A4 和 M4A1-S 时会列出两把枪。回放未记录的槽位按阵营默认值补齐。
-- **更快挑选涂装。** 搜索框旁可以切换缩略图和紧凑列表。悬停看大图，单击直接装备。程序会记住显示偏好。上图展示没有本地库存图片时的列表模式。
-- **导出前核对修改。** 右侧清单可跳回对应阵营和武器。标有「仅配置」的项目会保存在方案里，不计入导出按钮上的数量。
+- **NSIS 安装版与独立数据目录。** 默认当前用户安装、无需管理员权限；配置、草稿和导出回放存放在 `%LOCALAPPDATA%\CS2 Replay Studio` 下的 `profiles` 与 `replays`，覆盖升级或重装不会丢配置。
+- **应用内直接下载安装更新。** 点击左下角版本号检查正式版后，可直接在弹窗里下载官方安装包（显示进度），自动按 Release 的 `SHA256SUMS.txt` 校验哈希，再启动安装程序并退出当前程序完成覆盖升级；也可选择只打开发布页。
+- **稳定性、回放兼容与性能加固。** 修复特殊变换字段解码错位、压缩失败标记不一致、多处畸形输入越界与整数溢出问题；切换为流式逐帧处理减少大回放内存驻留；单条损坏配置不再导致整个配置库只读。
 
-从旧版本升级时，关闭程序后在原目录替换 `CS2ReplayStudio.exe`，保留 `profiles` 和 `replays` 文件夹。
+从旧便携版升级到安装版时，关闭旧版并运行 `CS2ReplayStudio-Setup.exe`；首次启动会自动把旧 EXE 旁的 `profiles` 配置复制到新数据目录（原文件保留，已存在的同名新配置不会被覆盖），旧 `replays` 目录仍留在原处。
 
 ## 界面一览
 
@@ -76,12 +76,12 @@
 
 ## 使用
 
-1. 把 `CS2ReplayStudio.exe` 放到可写的文件夹，双击打开。需要 WebView2，无需编译环境。
+1. 下载并运行 `CS2ReplayStudio-Setup.exe` 完成安装，从开始菜单或桌面快捷方式启动。需要 WebView2，无需编译环境。
 2. 拖入一份 CS2 回放，或按 **Ctrl + O**。支持 `.dem`、`.dem.bz2`，以及包含单场 DEM / DEM.BZ2 的 ZIP；输入和解压后文件上限 768 MiB。
 3. 按名字或 Steam ID 选择玩家。工具栏可重新选择玩家。
 4. 在左上切换 T 和 CT，直接点装备。右侧短横线表示本场没有自有记录，仍可选涂装保存到配置。这类修改会标为「仅配置」，导出时跳过。
 5. 选择涂装，调整磨损、模板和印花。点刀后在右侧切换刀型，点手套后在中间按类型筛选。点击修改清单中的条目可跳回对应装备。
-6. 点击 **导出 DEM**。程序重新解析导出内容并校验，通过后把回放和同名 JSON 写入 EXE 旁的 `replays` 目录，完成后可复制 `playdemo` 命令。
+6. 点击 **导出 DEM**。程序重新解析导出内容并校验，通过后把回放和同名 JSON 写入用户数据目录的 `replays` 目录，完成后可复制 `playdemo` 命令或点「打开文件夹」查看。
 
 > 校验包含包头、实体顺序、长度表、快照结构和每个改写字段。游戏版本和回放协议会变化，程序内通过校验后，仍建议在对应版本的 CS2 中确认最终显示与拖动进度条后的播放效果。
 
@@ -92,7 +92,7 @@
 <details>
 <summary><b>导出会改动我的原回放吗？游戏目录呢？</b></summary>
 
-不会。编辑器只读取输入回放和本地库存图片；导出会生成新的 DEM 文件（连同同名 JSON）写入 EXE 旁的 `replays` 目录，不覆盖输入，也不修改游戏目录。
+不会。编辑器只读取输入回放和本地库存图片；导出会生成新的 DEM 文件（连同同名 JSON）写入用户数据目录的 `replays` 子目录，不覆盖输入，也不修改游戏目录。
 </details>
 
 <details>
@@ -110,13 +110,13 @@
 <details>
 <summary><b>需要联网吗？</b></summary>
 
-编辑、导出无需联网。点击版本号（编辑器左下角），在弹窗中点「检查更新」会查询 GitHub 的最新正式版。可从「发布页」下载便携版，关闭旧版后替换 EXE，保留同目录的 `profiles` 和 `replays`。
+编辑、导出无需联网。点击版本号（编辑器左下角），在弹窗中点「检查更新」会查询 GitHub 的最新正式版；发现新版时可点「下载并安装」在应用内完成下载、SHA-256 校验与启动安装，也可从「发布页」手动下载安装包。安装版的配置与导出位于 `%LOCALAPPDATA%\CS2 Replay Studio` 下，覆盖升级自动保留。
 </details>
 
 ## 配置与预览
 
 - **Ctrl + S** 保存包括两边装备的命名方案。**Ctrl + Z** 撤销最近一次装备修改。双方都有的装备可以在右侧单件复制，配置库可以整套复制。
-- 主题、涂装显示模式、收藏、草稿、已命名方案和最近选择的玩家 ID 保存在 `profiles/studio.json`；换电脑时带上 `profiles` 目录即可。
+- 主题、涂装显示模式、收藏、草稿、已命名方案和最近选择的玩家 ID 保存在用户数据目录的 `profiles/studio.json`（`%LOCALAPPDATA%\CS2 Replay Studio\profiles`）；换电脑时带上该 `profiles` 目录即可。
 - 支持从配置库导入新版 JSON 和旧版数组配置；旧配置应用到双方，缺失项沿用原装备。也可以直接导入 `replays` 里生成的配套 JSON。
 - 内置 35 种武器（含宙斯）、20 种刀型、7 类共 89 款手套，合计 2,227 个涂装组合，另含 11,973 枚印花，是随版本提供的本地快照。
 - 枪械最多五个印花位，换涂装时清空旧印花，单独调整磨损或模板时保留原印花。导入已有方案时沿用其印花设置。
@@ -125,10 +125,10 @@
 
 在 Windows x64 上准备 Rust stable（MSVC）、Visual Studio C++ Build Tools 与 Windows SDK、Bun、Node.js 和 WebView2。使用 **Developer PowerShell for VS** 可直接加载 MSVC 和 SDK。首次构建会联网下载依赖，版本由 `bun.lock` 和 `src-tauri/Cargo.lock` 固定。
 
-在项目根目录运行下列 PowerShell 命令。正式构建会在根目录生成 `CS2ReplayStudio.exe`；脚本优先复用本机 `.work` 里已有的工具链和缓存，首次克隆无需手动创建该目录。
+在项目根目录运行下列 PowerShell 命令。正式构建会在根目录生成 NSIS 安装包 `CS2ReplayStudio-Setup.exe`（原始命名产物保留在 `src-tauri/target/release/bundle/nsis/`）以及对应的 `SHA256SUMS.txt`；脚本优先复用本机 `.work` 里已有的工具链和缓存，首次克隆无需手动创建该目录。
 
 ```powershell
-# 检查、测试并构建便携 EXE
+# 检查、测试并构建 NSIS 安装包
 .\build.ps1
 
 # 启动开发版，Vite 热更新
@@ -156,30 +156,30 @@ cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.
 
 ### 代码结构
 
-| 目录 | 职责 |
-| --- | --- |
-| `frontend/` | React + TypeScript、HeroUI、Lucide 与 Vite。三栏界面、配置迁移、参数编辑、主题和本地状态 |
-| `src-tauri/src/` | Rust 与 Tauri 2。桌面窗口、原生文件选择、压缩包、方案校验、阵营装备筛选、库存图片解码、会话和导出 |
+| 目录                            | 职责                                                                                                         |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `frontend/`                     | React + TypeScript、Lucide 与 Vite。三栏界面、配置迁移、参数编辑、主题和本地状态                             |
+| `src-tauri/src/`                | Rust 与 Tauri 2。桌面窗口、原生文件选择、压缩包、方案校验、阵营装备筛选、库存图片解码、会话和导出            |
 | `src-tauri/crates/replay-core/` | 纯 Rust 的 Source 2 回放读写库：DEM 容器、实体解码、装备归属、换肤写入与回读校验。由桌面程序在进程内直接调用 |
-| `assets/` | 界面图标、装备与印花目录、刀具资源标识和第三方许可 |
-| `scripts/catalog.py` | 从本机提取的游戏物品定义和本地化文本重新生成刀具标识及印花目录 |
+| `assets/`                       | 界面图标、装备与印花目录、刀具资源标识和第三方许可                                                           |
+| `scripts/catalog.py`            | 从本机提取的游戏物品定义和本地化文本重新生成刀具标识及印花目录                                               |
 
 发行版通过 Tauri IPC 调用 Rust，本地使用无需起 HTTP 服务或配置数据库。开发时 Vite 仅监听回环地址。Git 仅跟踪源码、清单、锁文件和构建资料，排除回放、配置库、打包产物、游戏资源包和本机工具链。所用 demoinfocs 派生代码的许可见 [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) 和 [第三方许可](assets/licenses.txt)。
 
 ## 自动构建与发布
 
-仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、`cargo fmt` 与 `cargo clippy` 检查、便携 EXE 构建、Rust 测试，并生成 `SHA256SUMS.txt`。
+仓库已配置 [`.github/workflows/release.yml`](.github/workflows/release.yml)。在 Windows runner 上自动执行 Bun 安装、前端检查与测试、`cargo fmt` 与 `cargo clippy` 检查、NSIS 安装包构建、Rust 测试，并生成 `SHA256SUMS.txt`。应用内更新依赖 Release 中同时存在 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt`，请勿改名或只上传其中一个。
 
 推送到 `main` 只运行构建验证并保留 workflow artifact，不再自动发布预发布版本。推送 `v` 开头的 Git 标签才会创建 Release：
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建 / 更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。正式标签或手动填写的名称包含 `-`（如 `v1.0.1-beta.1`）时自动标记为预发布。
+也可以在 GitHub 的 **Actions → Build and Release → Run workflow** 手动运行：填写 `tag` 会创建 / 更新该标签的 Release；留空则只构建并保留 workflow artifact，不发布。正式标签或手动填写的名称包含 `-`（如 `v1.2.0-beta.1`）时自动标记为预发布。
 
-> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.0.1-beta.1` 形式。
+> 修改版本号时同步更新 `package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock` 后打标签；预发布版本建议使用 `v1.2.0-beta.1` 形式（预发布不会出现在「检查更新」的正式版查询中）。
 
 ## License
 

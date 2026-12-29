@@ -5,6 +5,7 @@ mod inventory;
 mod plan;
 #[cfg(test)]
 mod tests;
+mod update;
 
 use codec::Session;
 use serde_json::{json, Value};
@@ -298,6 +299,8 @@ fn main() {
             load_plan,
             open_folder,
             open_releases,
+            update::check_app_update,
+            update::install_app_update,
             sticker_catalog,
             import_match,
             export_match
