@@ -1,0 +1,77 @@
+name: CI
+
+# Pure validation workflow: never tags, publishes releases, or pushes to main.
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Windows check, tests and clippy
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.5.0"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+          components: rustfmt, clippy
+
+      - name: Cache Rust build
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            src-tauri/target
+          key: ${{ runner.os }}-ci-rust-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/crates/replay-core/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-rust-
+            ${{ runner.os }}-rust-
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
+
+      - name: Frontend type check and tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          bun run check
+          if ($LASTEXITCODE -ne 0) { throw "Type check failed" }
+          bun run test
+          if ($LASTEXITCODE -ne 0) { throw "Frontend tests failed" }
+
+      - name: Rust fmt and clippy
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+          if ($LASTEXITCODE -ne 0) { throw "cargo fmt check failed" }
+          cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
+
+      - name: Rust tests
+        shell: pwsh
+        run: |
+          cargo test --locked --workspace --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed" }

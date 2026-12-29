@@ -5,6 +5,7 @@
 !/.github/
 !/README.md
 !/README.*.md
+!/CHANGELOG.md
 !/LICENSE*
 !/scripts/
 !/docs/

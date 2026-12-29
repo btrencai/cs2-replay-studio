@@ -160,16 +160,22 @@ The protocol bindings come from `src-tauri/crates/replay-core/proto/replay.proto
 
 The release build talks to Rust through Tauri IPC — no HTTP server or database for local use. In dev, Vite listens only on loopback. Git tracks only source, manifests, lockfiles and build material; replays, profiles, build outputs, game resources and local toolchains are excluded. The demoinfocs-derived code's license is in [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) and [third-party notices](assets/licenses.txt).
 
-## CI and releases
+## CI and releases (Release PR model)
 
-Releases follow **one simple rule** in [`.github/workflows/release.yml`](.github/workflows/release.yml):
+Releases use the standard **Release PR model** split into two clean workflows:
 
-1. Push to `main` (or run **Actions → Build and Release → Run workflow** by hand, choosing `patch` by default or `minor` / `major`).
-2. CI bumps the version from `package.json` into `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` (always strictly above every existing stable remote `vX.Y.Z` tag) and commits `chore(release): vX.Y.Z [skip ci]` back to `main` with `GITHUB_TOKEN` (which does not re-trigger workflows).
-3. It then runs Bun install, `tsc`, frontend tests, `cargo fmt --check`, `cargo clippy -D warnings`, the NSIS installer build and Rust tests on that exact commit.
-4. **Only after everything passes** does `publish` create the `vX.Y.Z` tag and a **stable GitHub Release** marked Latest, with `CS2ReplayStudio-Setup.exe`, `SHA256SUMS.txt` and auto-generated release notes. Failed builds never publish or tag a release.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): pure validation on pull requests and manual runs (`tsc`, frontend tests, `cargo fmt --check`, `clippy -D warnings`, Rust tests). Never tags or publishes.
+- [`.github/workflows/release.yml`](.github/workflows/release.yml): release orchestration:
+  1. **Pushing to `main` never publishes directly.** The planner inspects commits since the last stable tag using **Conventional Commits**:
+     - `feat:` → `minor` (e.g. `1.2.1 → 1.3.0`)
+     - `fix:` / `perf:` → `patch` (e.g. `1.2.1 → 1.2.2`)
+     - `feat!:` or `BREAKING CHANGE` → `major`
+     - `docs:` / `chore:` / `ci:` / `refactor:` / `test:` → no version bump
+  2. When releasable commits exist, the bot updates all four version files (`package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`) and `CHANGELOG.md` on the `autorelease/main` branch and opens or refreshes **one Release PR** (`chore(release): vX.Y.Z`). New commits pushed later fold into that same PR.
+  3. **Merge the Release PR to release.** The release job runs once on that merge commit on `main`: full tests, fmt, clippy and one NSIS installer build. Only after everything passes does it create the `vX.Y.Z` tag and publish a **stable Release (Latest)** with `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt`.
+  4. You can also run **Actions → Release → Run workflow** manually to refresh the Release PR (with an optional `auto`/`patch`/`minor`/`major` bump override).
 
-Concurrent releases queue via `concurrency` so rapid pushes never race on version numbers. Every auto-published release is offered to the in-app updater. Local builds never rewrite version files or push tags.
+Every stable release is offered by the in-app updater. Local development never rewrites version files or pushes tags.
 
 ## License
 

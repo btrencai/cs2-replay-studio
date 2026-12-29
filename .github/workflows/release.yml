@@ -1,7 +1,11 @@
-name: Build and Release
+name: Release
 
-# Single release rule: every push to main automatically bumps the version,
-# tests and builds the NSIS installer, and publishes a stable GitHub Release.
+# Plan B (Release PR model):
+#   - Normal push to main: maintain a single Release PR (version + CHANGELOG),
+#     never publish directly. Conventional Commits decide patch/minor/major.
+#   - Merge the Release PR (or manually push a higher version): version on main
+#     exceeds the latest tag, so this workflow tests/builds once on that commit
+#     and publishes a stable GitHub Release + tag from main push events.
 on:
   push:
     branches:
@@ -9,11 +13,12 @@ on:
   workflow_dispatch:
     inputs:
       bump:
-        description: "Version part to bump (pushing to main always bumps patch)"
-        required: true
-        default: "patch"
+        description: "更新 Release PR 时的递增方式（默认按提交信息自动推导）"
+        required: false
+        default: "auto"
         type: choice
         options:
+          - auto
           - patch
           - minor
           - major
@@ -22,20 +27,21 @@ permissions:
   contents: read
 
 concurrency:
-  # Serialize main releases so two rapid pushes never race on version numbers.
   group: release-main
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Bump, test and build Windows x64 installer
-    runs-on: windows-latest
+  plan:
+    name: Plan release / maintain Release PR
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
+      actions: write
     outputs:
-      version: ${{ steps.ver.outputs.version }}
-      tag: ${{ steps.ver.outputs.tag }}
-      sha: ${{ steps.ver.outputs.sha }}
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v7
@@ -43,66 +49,49 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Bump version and commit to main
-        id: ver
+      - name: Compute plan / update Release PR
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./scripts/release/plan-release.ps1 -Bump "${{ inputs.bump || 'auto' }}"
+          if ($LASTEXITCODE -ne 0) { throw "Release plan failed" }
+
+  release:
+    name: Test, build NSIS and publish stable Release
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'release' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-builds
+      cancel-in-progress: false
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Guard version and unused tag
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch --tags --force origin
-
-          $pkg = Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json
-          $cur = [version]$pkg.version
-          $bump = "${{ inputs.bump }}"
-          if ([string]::IsNullOrWhiteSpace($bump)) { $bump = "patch" }
-          switch ($bump) {
-            "major" { $cand = [version]::new($cur.Major + 1, 0, 0) }
-            "minor" { $cand = [version]::new($cur.Major, $cur.Minor + 1, 0) }
-            default { $cand = [version]::new($cur.Major, $cur.Minor, $cur.Build + 1) }
+          $tag = "${{ needs.plan.outputs.tag }}"
+          $version = "${{ needs.plan.outputs.version }}"
+          if ((git rev-parse HEAD).Trim() -ne "${{ github.sha }}") { throw "Checked out commit does not match event sha" }
+          $existing = git ls-remote --tags origin "refs/tags/$tag"
+          if (-not [string]::IsNullOrWhiteSpace(($existing -join ''))) { throw "Tag $tag already exists on remote; refusing to overwrite a published version" }
+          $pkgV = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tauriV = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargoV = ([regex]::Match((Get-Content src-tauri/Cargo.toml -Raw), '(?m)^version = "([^"]+)"')).Groups[1].Value
+          $lockV = ([regex]::Match((Get-Content src-tauri/Cargo.lock -Raw), '(?m)name = "replay-studio"\r?\nversion = "([^"]+)"')).Groups[1].Value
+          if ($pkgV -ne $version -or $tauriV -ne $version -or $cargoV -ne $version -or $lockV -ne $version) {
+            throw "Version files out of sync: pkg=$pkgV tauri=$tauriV cargo=$cargoV lock=$lockV expected=$version"
           }
-
-          # Never reuse or go below any existing stable vX.Y.Z tag on the remote.
-          $maxTag = $null
-          foreach ($t in (git tag --list "v*")) {
-            if ($t -match '^v\d+\.\d+\.\d+$') {
-              $tv = [version]($t.Substring(1))
-              if ($null -eq $maxTag -or $tv -gt $maxTag) { $maxTag = $tv }
-            }
-          }
-          while ($true) {
-            $tagRef = git rev-parse -q --verify "refs/tags/v$($cand.ToString())" 2>$null
-            if (($null -eq $maxTag -or $cand -gt $maxTag) -and [string]::IsNullOrEmpty($tagRef)) { break }
-            $cand = [version]::new($cand.Major, $cand.Minor, $cand.Build + 1)
-          }
-
-          $version = $cand.ToString()
-          $tag = "v$version"
-          Write-Output "Bumping $cur -> $version"
-
-          function Set-VersionInFile($path, $pattern, $newLine) {
-            $text = Get-Content -LiteralPath $path -Raw
-            if ([regex]::Matches($text, $pattern).Count -eq 0) { throw "Version pattern not found in $path" }
-            $newText = [System.Text.RegularExpressions.Regex]::new($pattern).Replace($text, $newLine, 1)
-            [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $path).Path, $newText, [System.Text.UTF8Encoding]::new($false))
-          }
-
-          Set-VersionInFile "package.json" '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
-          Set-VersionInFile "src-tauri/tauri.conf.json" '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
-          Set-VersionInFile "src-tauri/Cargo.toml" '(?m)^version = "[^"]+"' "version = `"$version`""
-          Set-VersionInFile "src-tauri/Cargo.lock" '(?m)(name = "replay-studio"\r?\nversion = ")[^"]+(")' "`${1}$version`${2}"
-
-          git add -- package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
-          git commit -m "chore(release): $tag [skip ci]"
-          if ($LASTEXITCODE -ne 0) { throw "version bump commit failed" }
-          # Pushes made with GITHUB_TOKEN do not trigger new workflow runs, so no loop.
-          git push origin HEAD:main
-          if ($LASTEXITCODE -ne 0) { throw "pushing version bump to main failed (remote main moved; retry or push again)" }
-
-          $sha = (git rev-parse HEAD).Trim()
-          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Output "Verified unused tag $tag with all four versions at $version"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -123,7 +112,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-rust-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/Cargo.toml', 'src-tauri/build.rs', 'src-tauri/crates/replay-core/Cargo.toml', 'src-tauri/crates/replay-core/build.rs') }}
+          key: ${{ runner.os }}-rust-${{ hashFiles('src-tauri/crates/replay-core/Cargo.toml', 'src-tauri/crates/replay-core/build.rs', 'src-tauri/build.rs') }}
           restore-keys: |
             ${{ runner.os }}-rust-
 
@@ -131,10 +120,11 @@ jobs:
         shell: pwsh
         run: |
           bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
 
       - name: Check and test
         env:
-          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -152,7 +142,7 @@ jobs:
           cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw "cargo clippy failed" }
 
-      - name: Build NSIS installer
+      - name: Build NSIS installer once
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -161,77 +151,37 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tauri nsis build failed with exit code $LASTEXITCODE" }
           $setup = Get-ChildItem "src-tauri\target\release\bundle\nsis\*-setup.exe" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (-not $setup) { throw "NSIS installer was not produced" }
-          $output = Join-Path $PWD "CS2ReplayStudio-Setup.exe"
-          Copy-Item -LiteralPath $setup.FullName -Destination $output -Force
-          if (-not (Test-Path -LiteralPath $output)) { throw "CS2ReplayStudio-Setup.exe was not produced" }
-          Get-Item -LiteralPath $output | Format-List Name,Length
+          Copy-Item -LiteralPath $setup.FullName -Destination (Join-Path $PWD "CS2ReplayStudio-Setup.exe") -Force
 
-      - name: Run Rust tests
+      - name: Run Rust release tests
         shell: pwsh
         run: |
           cargo test --release --locked --workspace --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { throw "Rust tests failed" }
 
       - name: Add checksum
         shell: pwsh
         run: |
-          $output = Join-Path $PWD "CS2ReplayStudio-Setup.exe"
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $output).Hash.ToLower()
-          $line = "$hash  CS2ReplayStudio-Setup.exe"
-          [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), $line + "`n", [System.Text.UTF8Encoding]::new($false))
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "CS2ReplayStudio-Setup.exe").Hash.ToLower()
+          [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), "$hash  CS2ReplayStudio-Setup.exe`n", [System.Text.UTF8Encoding]::new($false))
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: cs2-replay-studio-windows-x64
-          path: |
-            CS2ReplayStudio-Setup.exe
-            SHA256SUMS.txt
-          if-no-files-found: error
-
-  publish:
-    name: Publish GitHub Release
-    needs: build
-    if: ${{ needs.build.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      RELEASE_TAG: ${{ needs.build.outputs.tag }}
-    steps:
-      - name: Download build artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: cs2-replay-studio-windows-x64
-          path: dist
-
-      - name: Create GitHub Release
+      - name: Publish tag and stable Release from main push token context
         uses: softprops/action-gh-release@v3.1.1
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          target_commitish: ${{ needs.build.outputs.sha }}
-          name: "CS2 Replay Studio ${{ env.RELEASE_TAG }}"
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "CS2 Replay Studio ${{ needs.plan.outputs.tag }}"
           body: |
-            ## CS2 Replay Studio ${{ env.RELEASE_TAG }}
+            Windows x64 安装版。下载并运行 `CS2ReplayStudio-Setup.exe`（默认当前用户安装，无需管理员权限，需要 WebView2）。
 
-            Windows x64 安装版。下载并运行 `CS2ReplayStudio-Setup.exe` 按提示安装（默认当前用户安装，无需管理员权限），需要 WebView2（缺失时安装器会引导安装）。
+            ### 应用与更新
+            - 点击左下角版本号可检查最新正式版，在应用内下载安装包、校验 SHA-256 并启动覆盖升级。
+            - 安装版的配置与草稿保存在用户数据目录，覆盖升级不丢失。
 
-            ### 装备与涂装
-
-            - 按玩家与 T/CT 阵营编辑装备外观，支持涂装缩略图/紧凑列表切换与本机库存图标预览。
-            - 支持多槽印花磨损/角度调整、双方搭配复制、命名配置库与 JSON 导入导出。
-            - 应用内「版本与更新」可直接下载安装包并校验 SHA-256 后覆盖升级；配置与草稿保存在用户数据目录，升级不丢失。
-
-            **从便携版升级** 关闭旧版后直接运行本安装包。首次启动会把旧 EXE 旁的 `profiles` 配置复制到用户数据目录（原文件保留），旧 `replays` 仍留在原处。
-
-            ### 下载
-
-            | 文件 | 说明 |
-            | --- | --- |
-            | `CS2ReplayStudio-Setup.exe` | Windows x64 NSIS 安装包 |
-            | `SHA256SUMS.txt` | SHA-256 校验值 |
+            完整变更记录见仓库 `CHANGELOG.md` 与下方自动生成的提交记录。
           files: |
-            dist/CS2ReplayStudio-Setup.exe
-            dist/SHA256SUMS.txt
+            CS2ReplayStudio-Setup.exe
+            SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
           prerelease: false

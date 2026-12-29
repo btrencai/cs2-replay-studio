@@ -166,16 +166,22 @@ cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.
 
 发行版通过 Tauri IPC 调用 Rust，本地使用无需起 HTTP 服务或配置数据库。开发时 Vite 仅监听回环地址。Git 仅跟踪源码、清单、锁文件和构建资料，排除回放、配置库、打包产物、游戏资源包和本机工具链。所用 demoinfocs 派生代码的许可见 [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) 和 [第三方许可](assets/licenses.txt)。
 
-## 自动构建与发布
+## 自动构建与发布（Release PR 模式）
 
-仓库只保留**一条发版规则**（配置在 [`.github/workflows/release.yml`](.github/workflows/release.yml)）：
+仓库按行业常见的 **Release PR 模式** 管理版本与发布，分为两个互不干杂的工作流：
 
-1. 向 `main` 分支推送代码（或在 GitHub **Actions → Build and Release → Run workflow** 手动运行，默认递增 `patch`，也可选 `minor` / `major`）。
-2. CI 以 `package.json` 的版本号为基准自动递增，同时改写 `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml` 与 `src-tauri/Cargo.lock`，并保证新版本号严格大于远端所有已有正式版标签。随后自动提交 `chore(release): vX.Y.Z [skip ci]` 并用 `GITHUB_TOKEN` 推回 `main`（不会二次触发工作流）。
-3. 在该版本提交上依次执行 Bun 安装、`tsc` 与前端测试、`cargo fmt --check`、`cargo clippy -D warnings`、NSIS 安装包构建和 Rust 测试。
-4. **全部检查通过后**才创建对应的 `vX.Y.Z` 标签和**正式版 Release**（自动设为 Latest），上传 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt` 并自动生成提交变更记录；测试或构建失败则不发布、不打标签。
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：纯检查工作流。对 PR 和手动触发运行 `tsc`、前端测试、`cargo fmt --check`、`clippy -D warnings` 与 Rust 测试，**绝不打标签或发布 Release**。
+- [`.github/workflows/release.yml`](.github/workflows/release.yml)：发版编排，规则如下：
+  1. **平时推送代码到 `main` 不会直接发版。** 机器人读取上一次正式版标签以来的提交，按 **Conventional Commits** 自动计算下一个版本号：
+     - `feat:` → `minor`（如 `1.2.1 → 1.3.0`）
+     - `fix:` / `perf:` → `patch`（如 `1.2.1 → 1.2.2`）
+     - `feat!:` 或正文包含 `BREAKING CHANGE` → `major`
+     - `docs:` / `chore:` / `ci:` / `refactor:` / `test:` → **不触发新版本**（也不会为了文档改动刷版本号）
+  2. 有上述可发布提交时，机器人自动在分支 `autorelease/main` 上同步四处版本文件（`package.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock`）并更新 `CHANGELOG.md`，**创建或更新同一个 Release PR**（标题如 `chore(release): v1.3.0`）。后续再推新功能/修复，会自动并入并刷新这个 PR。
+  3. **当你决定发版时，合并这个 Release PR 即可。** 合并后 `main` 上的版本号高于当前最新标签，发布任务在同一个合并提交上只构建一次 NSIS 安装包，跑完全部测试、`fmt`、`clippy` 与回读测试且全部通过后，才创建 `vX.Y.Z` 标签并发布**正式版 GitHub Release**（Latest），上传 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt`；任一测试失败则不发布、不打标签。
+  4. 也可在 GitHub **Actions → Release → Run workflow** 手动触发一次 Release PR 更新（可选 `auto`/`patch`/`minor`/`major` 覆盖递增方式）。
 
-`main` 上的多个发布任务通过 `concurrency` 串行排队执行，不会互相抢版本号。所有自动发布的正式版都会出现在应用内「检查更新」中；本地开发不需要手动修改四个版本文件或手动打标签。
+所有正式版都会出现在应用内「检查更新」中。本地开发不需要手动修改版本文件或手动打标签。
 
 ## License
 
