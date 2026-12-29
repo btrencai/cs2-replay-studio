@@ -1,7 +1,8 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { ImageOff, Search, X } from "lucide-react";
-import { clamp } from "./model";
+import { parseNumericInput } from "./numeric";
 
 export function Picture({
   asset,
@@ -157,13 +158,14 @@ export function Numeric({
   change: (n: number) => void;
 }) {
   const [edit, setEdit] = useState<string | null>(null);
+  // Ref is the source of truth during commit so blur after Enter / Ctrl+S is a no-op.
+  const editRef = useRef<string | null>(null);
   function commit(v: string) {
-    const n = Number(v);
-    if (v.trim() !== "" && Number.isFinite(n))
-      change(
-        clamp(step === 1 ? Math.round(n) : Number(n.toFixed(6)), min, max),
-      );
+    if (editRef.current === null) return;
+    editRef.current = null;
+    const n = parseNumericInput(v, min, max, step);
     setEdit(null);
+    if (n !== null && n !== value) change(n);
   }
   return (
     <input
@@ -176,15 +178,34 @@ export function Numeric({
       max={max}
       step={step}
       value={edit ?? value}
-      onChange={(e) => setEdit(e.target.value)}
+      onChange={(e) => {
+        editRef.current = e.target.value;
+        setEdit(e.target.value);
+      }}
       onBlur={(e) => {
-        if (edit !== null) commit(e.target.value);
+        if (editRef.current !== null) commit(e.target.value);
+      }}
+      onKeyDownCapture={(e) => {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          ["s", "o"].includes(e.key.toLowerCase()) &&
+          editRef.current !== null
+        ) {
+          // Flush into App's state/ref before window's bubble Ctrl+S / Ctrl+O handler runs.
+          const text = editRef.current;
+          flushSync(() => commit(text));
+        }
       }}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape" && edit !== null) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commit(editRef.current ?? e.currentTarget.value);
+          e.currentTarget.blur();
+        }
+        if (e.key === "Escape" && editRef.current !== null) {
           e.preventDefault();
           e.stopPropagation();
+          editRef.current = null;
           setEdit(null);
         }
       }}

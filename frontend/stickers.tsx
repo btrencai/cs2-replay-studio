@@ -7,14 +7,36 @@ import {
   Check,
   Undo2,
 } from "lucide-react";
-import { type Sticker, matches } from "./model";
+import { invoke } from "@tauri-apps/api/core";
+import { type Sticker } from "./model";
 import { SearchBox, Picture, Modal, Numeric } from "./common";
 type Row = [number, string, string, string];
 let data: Promise<Row[]> | undefined;
+type StickerIndex = { search: string[]; byId: Map<number, Row> };
+let indexCache: { rows: Row[]; index: StickerIndex } | undefined;
+function stickerIndex(rows: Row[]): StickerIndex {
+  if (indexCache?.rows === rows) return indexCache.index;
+  const index: StickerIndex = {
+    search: rows.map((x) => x.join(" ").toLowerCase()),
+    byId: new Map(rows.map((x) => [x[0], x] as const)),
+  };
+  indexCache = { rows, index };
+  return index;
+}
 function stickerList() {
-  data ??= import("../assets/stickers.json?raw").then(
-    (m) => JSON.parse(m.default) as Row[],
-  );
+  data ??= window.__TAURI_INTERNALS__
+    ? invoke<string>("sticker_catalog").then((raw) => {
+        const rows: unknown = JSON.parse(raw);
+        if (!Array.isArray(rows)) throw new Error("贴纸目录格式无效");
+        return rows as Row[];
+      })
+    : // Vite's dev server serves project-root static files directly.
+      fetch("/assets/stickers.json").then(async (res) => {
+        if (!res.ok) throw new Error(`贴纸目录读取失败（HTTP ${res.status}）`);
+        const rows: unknown = await res.json();
+        if (!Array.isArray(rows)) throw new Error("贴纸目录格式无效");
+        return rows as Row[];
+      });
   return data;
 }
 function useRows(enabled: boolean) {
@@ -65,11 +87,15 @@ function StickerPicker({
     current ?? { slot, id: 0, rotation: 0, wear: 0 },
   );
   const q = useDeferredValue(query);
-  const options = useMemo(
-    () => (q.trim() ? rows.filter((x) => matches(x.join(" "), q)) : rows),
-    [rows, q],
-  );
-  const selected = rows.find((x) => choice.id === x[0]);
+  const index = useMemo(() => stickerIndex(rows), [rows]);
+  const options = useMemo(() => {
+    const terms = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    if (!terms.length) return rows;
+    return rows.filter((_, i) =>
+      terms.every((term) => index.search[i].includes(term)),
+    );
+  }, [rows, index, q]);
+  const selected = choice.id ? index.byId.get(choice.id) : undefined;
   return (
     <Modal title={"印花槽位 " + (slot + 1)} close={close} styleName="picker">
       <SearchBox
@@ -197,6 +223,7 @@ export function Stickers({
   const [slot, edit] = useState<number | null>(null);
   const list = items ?? original;
   const { rows } = useRows(!!list.length);
+  const byId = useMemo(() => stickerIndex(rows).byId, [rows]);
   const remove = (s: number) => list.filter((x) => x.slot !== s);
   return (
     <>
@@ -232,7 +259,7 @@ export function Stickers({
       <div className={list.length ? "slots" : "slots vacant"}>
         {[0, 1, 2, 3, 4].map((i) => {
           const x = list.find((s) => s.slot === i),
-            name = x && rows.find((r) => r[0] === x.id)?.[1];
+            name = x ? byId.get(x.id)?.[1] : undefined;
           return (
             <div className="slot" key={i}>
               <button

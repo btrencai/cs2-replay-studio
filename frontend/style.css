@@ -164,8 +164,6 @@ small {
   scrollbar-color: var(--edge) transparent;
 }
 .line,
-footer,
-footer span,
 .section-title,
 .top,
 .brand,
@@ -232,8 +230,7 @@ select,
   color: var(--tint);
 }
 .text:hover,
-.subtle:is(button):hover,
-footer button:hover {
+.subtle:is(button):hover {
   color: var(--hot);
 }
 .btn.primary {
@@ -412,9 +409,6 @@ footer button:hover {
   flex: 1;
   padding: 0 0 0 0.42em;
 }
-.equip-group {
-  border-bottom: 1px solid var(--rule);
-}
 .group {
   width: 100%;
   font-weight: 650;
@@ -473,13 +467,6 @@ footer button:hover {
 }
 .weapon-name small {
   font-size: 0.91em;
-}
-.owns {
-  margin-left: auto;
-  width: 5px;
-  height: 5px;
-  background: var(--tint);
-  border-radius: 50%;
 }
 .main {
   overflow: hidden;

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   catalog,
+  guns,
   weaponOrder,
   loadoutSlots,
   original,
@@ -20,6 +21,7 @@ import {
   wornSkin,
   sideAvailable,
   applyWornSkins,
+  hasUnsavedDrafts,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = weaponOrder;
@@ -253,4 +255,190 @@ test("missing menu data uses team defaults plus confirmed items, never the globa
   expect(ids).toContain(31);
   expect(ids).not.toContain(7);
   expect(loadoutSlots(player, 2)).not.toContain(10);
+});
+
+function expectPlainError(fn) {
+  let caught;
+  try {
+    fn();
+  } catch (e) {
+    caught = e;
+  }
+  expect(caught).toBeInstanceOf(Error);
+  expect(caught).not.toBeInstanceOf(TypeError);
+}
+
+test("restore isolates corrupted or expired saved plans and keeps valid settings", () => {
+  const base = initial();
+  const good = {
+    name: "好用方案",
+    updated: 1700000000000,
+    plan: preset("ice"),
+  };
+  const expired = preset("kit");
+  expired.teams[2].picks[7].kit = 999999;
+  const badSticker = preset();
+  badSticker.teams[2].picks[7].stickers = [null];
+  const raw = {
+    ...base,
+    theme: "dark",
+    side: 3,
+    galleryView: "list",
+    preferredPlayer: "76561198000000000",
+    favorites: ["7-639", 123, null, "16-1266"],
+    saved: [
+      null,
+      42,
+      { name: 99, updated: 1, plan: preset() },
+      { name: "bad-date", updated: NaN, plan: preset() },
+      { name: "过期皮肤", updated: 2, plan: expired },
+      { name: "空方案", updated: 3, plan: null },
+      { name: "坏印花", updated: 4, plan: badSticker },
+      good,
+    ],
+  };
+  const warnings = [];
+  const origWarn = console.warn;
+  console.warn = (...args) => warnings.push(args);
+  let restored;
+  try {
+    restored = restore(JSON.parse(JSON.stringify(raw)));
+  } finally {
+    console.warn = origWarn;
+  }
+  expect(restored.saved).toEqual([good]);
+  expect(restored.theme).toBe("dark");
+  expect(restored.side).toBe(3);
+  expect(restored.galleryView).toBe("list");
+  expect(restored.favorites).toEqual(["7-639", "16-1266"]);
+  expect(restored.preferredPlayer).toBe("76561198000000000");
+  expect(restored.draft).toEqual(base.draft);
+
+  // A damaged active draft must not lock the whole library into read-only mode either.
+  console.warn = () => {};
+  try {
+    const badDraft = restore({ ...raw, saved: [good], draft: expired });
+    expect(badDraft.draft).toEqual(initial().draft);
+    expect(badDraft.saved).toEqual([good]);
+  } finally {
+    console.warn = origWarn;
+  }
+  expect(warnings.length).toBeGreaterThan(0);
+});
+
+test("restore handles null input and defaults missing or unknown theme to light", () => {
+  expect(restore(null)).toEqual(initial());
+  expect(restore(undefined)).toEqual(initial());
+  const { theme, ...withoutTheme } = initial();
+  void theme;
+  for (const value of [undefined, null, "neon", 0, {}]) {
+    const restored = restore({ ...withoutTheme, theme: value });
+    expect(restored.theme).toBe("light");
+    expect(restored.theme).toBe(initial().theme);
+  }
+  expect(restore({ ...initial(), theme: "dark" }).theme).toBe("dark");
+  expectPlainError(() => restore("corrupted json string"));
+  expectPlainError(() => restore([1, 2]));
+  expectPlainError(() => restore({ ...initial(), version: 2 }));
+});
+
+test("readPlan rejects null and non-object entries with contextual Error instead of TypeError", () => {
+  const nullPick = preset();
+  nullPick.teams[2].picks[7] = null;
+  const stringPick = preset();
+  stringPick.teams[2].picks[7] = "broken";
+  const nullSticker = preset();
+  nullSticker.teams[2].picks[7].stickers = [null];
+  const nullTeam = preset();
+  nullTeam.teams[2] = null;
+  for (const raw of [
+    null,
+    undefined,
+    7,
+    "nope",
+    [],
+    [null],
+    [undefined, { id: 7 }],
+    [{ ...preset().teams[2].picks[7], id: null }],
+    nullPick,
+    stringPick,
+    nullSticker,
+    nullTeam,
+    { version: 3, teams: "bad" },
+    { version: 3, teams: { 2: { knife: 515, picks: 123 } } },
+  ]) {
+    expectPlainError(() => readPlan(raw));
+  }
+  // Valid legacy entries still apply after mixed validation.
+  const ok = readPlan([{ id: 7, kit: 302, wear: 0.2, seed: 1, keep: false }]);
+  expect(ok.teams[3].picks[7].kit).toBe(302);
+});
+
+test("applyWornSkins skips unknown weapon and knife IDs without producing partial Choice", () => {
+  const p = {
+    name: "u",
+    id: "u",
+    own: { 2: [501, 9999, 42, 7], 3: [501] },
+    skins: {
+      2: {
+        501: { kit: 639, seed: 12, wear: 0.1, stickers: [] },
+        9999: { kit: 302, seed: 5, wear: 0.2, stickers: [] },
+        7: { kit: 888888, seed: 5, wear: 0.2, stickers: [] },
+      },
+      3: {
+        501: { kit: 1110, seed: 10, wear: 0.15, stickers: [] },
+      },
+    },
+  };
+  const out = applyWornSkins(p);
+  expect(knives.some((k) => k.id === out.teams[2].knife)).toBe(true);
+  expect(out.teams[2].picks[501]).toBeUndefined();
+  expect(out.teams[2].picks[9999]).toBeUndefined();
+  for (const side of [2, 3]) {
+    for (const [key, choice] of Object.entries(out.teams[side].picks)) {
+      expect(choice.id).toBe(Number(key));
+      expect(guns[choice.id]).toBeDefined();
+      expect(guns[choice.id].skins.some((s) => s.id === choice.kit)).toBe(true);
+      expect(typeof choice.keep).toBe("boolean");
+      expect(Number.isFinite(choice.seed)).toBe(true);
+      expect(Number.isFinite(choice.wear)).toBe(true);
+      expect(choice.stickers === null || Array.isArray(choice.stickers)).toBe(
+        true,
+      );
+    }
+  }
+  expect(readPlan(out).teams[2].picks[7].id).toBe(7);
+});
+
+test("hasUnsavedDrafts detects both active and stashed player edits", () => {
+  const a = { name: "a", id: "a", own: { 2: [7], 3: [16] }, skins: {} };
+  const b = { name: "b", id: "b", own: { 2: [4], 3: [16] }, skins: {} };
+  const m = {
+    file: "a.dem",
+    info: { map: "de_dust2", patch: 1, key: "k", players: [a, b] },
+  };
+  const cleanA = applyWornSkins(a);
+  const cleanB = applyWornSkins(b);
+  expect(hasUnsavedDrafts(m, "a", cleanA, new Map())).toBe(false);
+  const dirtyA = put(cleanA, 2, {
+    ...cleanA.teams[2].picks[7],
+    kit: skin(cleanA.teams[2].picks[7]).id,
+    keep: false,
+  });
+  expect(hasUnsavedDrafts(m, "a", dirtyA, new Map())).toBe(true);
+  expect(hasUnsavedDrafts(m, "b", cleanB, new Map([["a", dirtyA]]))).toBe(true);
+  expect(hasUnsavedDrafts(m, "b", cleanB, new Map([["a", cleanA]]))).toBe(
+    false,
+  );
+  // Equivalent JSON with reversed object key order must not trigger a false dirty prompt.
+  const reordered = JSON.parse(
+    JSON.stringify(cleanA, (_key, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).reverse())
+        : value,
+    ),
+  );
+  expect(hasUnsavedDrafts(m, "a", reordered, new Map())).toBe(false);
+  reordered.teams[2].picks[7].wear += 0.001;
+  expect(hasUnsavedDrafts(m, "a", reordered, new Map())).toBe(true);
 });

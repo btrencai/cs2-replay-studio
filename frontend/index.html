@@ -6,10 +6,25 @@
     <title>CS2 Replay Studio · CS2 回放换肤</title>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <style>
+      html,
       body {
         background: #f3f3f3;
       }
+      html[data-theme="dark"],
+      html[data-theme="dark"] body {
+        background: #111418;
+      }
     </style>
+    <script>
+      (() => {
+        let dark = false;
+        try {
+          dark = localStorage.getItem("yingcai-theme") === "dark";
+        } catch {}
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

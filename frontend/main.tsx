@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -45,6 +45,7 @@ import {
   type Player,
   type Plan,
   type Choice,
+  hasUnsavedDrafts,
 } from "./model";
 import { Inspector, Sidebar } from "./editor";
 import { Gallery } from "./gallery";
@@ -53,6 +54,7 @@ import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
 import { Updates } from "./updates";
 import { Welcome } from "./welcome";
+import { previewMatch } from "./preview";
 import "./style.css";
 import "./panels.css";
 import "./clean.css";
@@ -145,14 +147,27 @@ function App() {
   const [error, setError] = useState("");
   const history = useRef<Plan[]>([]);
   const pending = useRef(false);
-  const saveTask = useRef(Promise.resolve());
-  const lastSave = useRef(0);
+  const saveBox = useRef({
+    timer: undefined as number | undefined,
+    seq: 0,
+    chain: Promise.resolve() as Promise<void>,
+    pending: null as Settings | null,
+  });
+  const mounted = useRef(true);
+  const openSeq = useRef(0);
+  const matchRef = useRef(match);
+  const openRef = useRef<
+    (path?: string | null, settings?: Settings) => Promise<void>
+  >(async () => {});
   const { draft, side, favorites, theme } = state;
   // Native drop listeners are registered once, but preferences can change between imports.
   const currentSettings = useRef(state);
   useEffect(() => {
     currentSettings.current = state;
   }, [state]);
+  useEffect(() => {
+    matchRef.current = match;
+  }, [match]);
   const team = draft.teams[side];
   const pick = equipped(team, key);
   const player = match?.info.players.find(
@@ -205,8 +220,12 @@ function App() {
     activeJob.current = job;
     return job;
   }
+  const commitState = (next: Settings) => {
+    currentSettings.current = next;
+    replace(next);
+  };
   const update = (patch: Partial<Settings>) =>
-    replace((s) => ({ ...s, ...patch }));
+    commitState({ ...currentSettings.current, ...patch });
   const close = () => show(null);
   function fail(e: unknown) {
     setError(e instanceof Error ? e.message : String(e));
@@ -232,6 +251,31 @@ function App() {
   }
   const folder = (configs: boolean) =>
     invoke("open_folder", { configs }).catch(fail);
+  const flushSettingsSave = useCallback((): Promise<void> => {
+    const box = saveBox.current;
+    window.clearTimeout(box.timer);
+    box.timer = undefined;
+    const snap = box.pending;
+    box.pending = null;
+    if (!snap || !native) return box.chain;
+    const writeSeq = ++box.seq;
+    if (mounted.current) setStatus("保存中…");
+    // Serialize disk writes so an older snapshot can never land after a newer one.
+    box.chain = box.chain.then(async () => {
+      try {
+        await invoke("save_settings", { state: snap });
+        if (mounted.current && writeSeq === box.seq) setStatus("草稿已保存");
+      } catch (e) {
+        if (mounted.current && writeSeq === box.seq) {
+          setStatus("保存失败");
+          notify(
+            "设置自动保存失败：" + (e instanceof Error ? e.message : String(e)),
+          );
+        }
+      }
+    });
+    return box.chain;
+  }, []);
   function choose(p: Player) {
     if (p.id !== player?.id) {
       if (player) drafts.current.set(player.id, draft);
@@ -252,17 +296,35 @@ function App() {
       fail("请在 Tauri 客户端中导入本地文件。");
       return;
     }
+    const current = currentSettings.current;
+    if (
+      !settings &&
+      matchRef.current &&
+      hasUnsavedDrafts(
+        matchRef.current,
+        current.preferredPlayer,
+        current.draft,
+        drafts.current,
+      ) &&
+      !window.confirm(
+        "当前草稿与回放原装装备不同（包括其他玩家的草稿），导入新回放将覆盖这些草稿修改。\n\n确定放弃当前修改并继续导入吗？",
+      )
+    )
+      return;
+    const seq = ++openSeq.current;
     pending.current = true;
+    void flushSettingsSave();
     if (path) stage({ label: "读取回放文件", progress: 0 });
     try {
       const data = await invoke<Match | null>("import_match", {
         path,
         progress: track(),
       });
-      if (!data) return;
+      if (seq !== openSeq.current || !data) return;
       if (!data.info.players.length) throw Error("这份回放没有可选择的玩家。");
       drafts.current.clear();
       history.current = [];
+      matchRef.current = data;
       setMatch(data);
       const preferred = settings ?? currentSettings.current;
       const p =
@@ -280,13 +342,18 @@ function App() {
       });
       show("players");
     } catch (e) {
-      fail(e);
+      if (seq === openSeq.current) fail(e);
     } finally {
-      activeJob.current = null;
-      pending.current = false;
-      stage(null);
+      if (seq === openSeq.current) {
+        activeJob.current = null;
+        pending.current = false;
+        stage(null);
+      }
     }
   }
+  useEffect(() => {
+    openRef.current = open;
+  });
   async function render() {
     if (!match) return open();
     if (!player) {
@@ -321,88 +388,8 @@ function App() {
         import.meta.env.DEV &&
         new URLSearchParams(location.search).get("preview") === "editor"
       ) {
-        const id = "preview-player";
-        const previewMatch: Match = {
-          file: "C:\\CS2\\replays\\mirage-preview.dem",
-          info: {
-            map: "de_mirage",
-            patch: 0,
-            key: "editor-preview",
-            players: [
-              {
-                id,
-                name: "renca1",
-                slots: {
-                  2: { 8: 33, 9: 19, 10: 25, 11: 26 },
-                  3: {
-                    2: 61,
-                    3: 3,
-                    4: 2,
-                    5: 36,
-                    8: 33,
-                    9: 27,
-                    10: 25,
-                    11: 26,
-                    15: 40,
-                    16: 16,
-                    17: 60,
-                  },
-                },
-                own: {
-                  2: [4, 7, 515, 5030],
-                  3: [16, 61, 515, 5030],
-                },
-                skins: {
-                  2: {
-                    4: {
-                      kit: 3,
-                      seed: 442.3866,
-                      wear: 0.035745036,
-                      stickers: [],
-                    },
-                    7: {
-                      kit: 639,
-                      seed: 345,
-                      wear: 0.09489458,
-                      stickers: [
-                        { slot: 0, id: 5473, wear: 0, rotation: 0 },
-                        { slot: 1, id: 5472, wear: 0, rotation: 0 },
-                        { slot: 2, id: 5464, wear: 0, rotation: 0 },
-                        { slot: 3, id: 5283, wear: 0.8851126, rotation: 0 },
-                      ],
-                    },
-                    515: {
-                      kit: 1110,
-                      seed: 45,
-                      wear: 0.118632555,
-                      stickers: [],
-                    },
-                  },
-                  3: {
-                    16: {
-                      kit: 1266,
-                      seed: 272.5517,
-                      wear: 0.12918788,
-                      stickers: [],
-                    },
-                    61: {
-                      kit: 1431,
-                      seed: 991.7432,
-                      wear: 0.12735364,
-                      stickers: [],
-                    },
-                    515: {
-                      kit: 1110,
-                      seed: 45,
-                      wear: 0.118632555,
-                      stickers: [],
-                    },
-                  },
-                },
-              },
-            ],
-          },
-        };
+        const id = previewMatch.info.players[0].id;
+        matchRef.current = previewMatch;
         setMatch(previewMatch);
         select(
           new URLSearchParams(location.search).get("side") === "3" ? 16 : 7,
@@ -411,12 +398,12 @@ function App() {
           new URLSearchParams(location.search).get("side") === "3"
             ? 3
             : undefined;
-        replace((s) => ({
-          ...s,
+        commitState({
+          ...currentSettings.current,
           preferredPlayer: id,
           draft: applyWornSkins(previewMatch.info.players[0]),
           ...(previewSide ? { side: previewSide } : {}),
-        }));
+        });
       }
       return;
     }
@@ -426,7 +413,8 @@ function App() {
         dragging(payload.type === "enter" || payload.type === "over");
         if (payload.type === "drop" && !pending.current) {
           if (document.querySelector("dialog[open]")) return;
-          if (payload.paths.length === 1) open(payload.paths[0]);
+          if (payload.paths.length === 1)
+            void openRef.current(payload.paths[0]);
           else fail("请一次拖入一场回放。");
         }
       }),
@@ -438,9 +426,9 @@ function App() {
       .then((x) => {
         setIcons(x.icons);
         const restored = restore(x.state);
-        replace(restored);
+        commitState(restored);
         setSafe(true);
-        if (x.file) open(x.file, restored);
+        if (x.file) void openRef.current(x.file, restored);
       })
       .catch((e) => {
         setStatus("配置只读");
@@ -452,20 +440,24 @@ function App() {
     };
   }, []);
   useEffect(() => {
-    if (!ready || !safe) return;
-    const seq = ++lastSave.current;
-    setStatus("保存中…");
-    saveTask.current = saveTask.current
-      .then(async () => {
-        if (seq !== lastSave.current) return;
-        await invoke("save_settings", { state });
-        if (seq === lastSave.current) setStatus("草稿已保存");
-      })
-      .catch((e) => {
-        setStatus("保存失败");
-        fail(e);
-      });
-  }, [ready, state, safe]);
+    if (!ready || !safe || !native) return;
+    const box = saveBox.current;
+    box.pending = state;
+    // Invalidate status updates from any write that is still in flight.
+    box.seq += 1;
+    window.clearTimeout(box.timer);
+    box.timer = window.setTimeout(() => {
+      void flushSettingsSave();
+    }, 400);
+  }, [ready, state, safe, flushSettingsSave]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      openSeq.current += 1;
+      void flushSettingsSave();
+    };
+  }, [flushSettingsSave]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
@@ -475,24 +467,28 @@ function App() {
       // 配置仍由后端保存；本地缓存只用于避免下次启动时主题闪烁。
     }
   }, [theme]);
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    function keydown(e: KeyboardEvent) {
+    keyHandler.current = (e: KeyboardEvent) => {
       if (
-        !e.ctrlKey ||
+        !(e.ctrlKey || e.metaKey) ||
         document.querySelector("dialog[open]") ||
         pending.current
       )
         return;
-      if (e.key.toLowerCase() === "s") {
+      const key = e.key.toLowerCase();
+      if (key === "s") {
         e.preventDefault();
         if (match) show("save");
       }
-      if (e.key.toLowerCase() === "o") {
+      if (key === "o") {
         e.preventDefault();
-        open();
+        void open();
       }
       if (
-        e.key.toLowerCase() === "z" &&
+        key === "z" &&
+        !e.shiftKey &&
+        !e.altKey &&
         history.current.length > 0 &&
         !(e.target instanceof HTMLInputElement) &&
         !(e.target instanceof HTMLTextAreaElement) &&
@@ -502,10 +498,13 @@ function App() {
         e.preventDefault();
         undo();
       }
-    }
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
+    };
   });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
   useEffect(() => {
     if (!notice) return;
     const t = setTimeout(() => notify(""), 2300);
@@ -835,9 +834,10 @@ function App() {
               fail("当前配置库无法写入。可在配置库中单独导出 JSON。");
               return;
             }
+            const current = currentSettings.current;
             const saved = [
-              { plan: draft, name, updated: Date.now() },
-              ...state.saved.filter((x) => x.name !== name),
+              { plan: current.draft, name, updated: Date.now() },
+              ...current.saved.filter((x) => x.name !== name),
             ];
             update({ saved });
             close();

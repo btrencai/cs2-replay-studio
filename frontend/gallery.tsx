@@ -204,7 +204,6 @@ export function Gallery({
       </div>
       <div
         className={"scroll gallery " + (grid ? "gallery-grid" : "gallery-list")}
-        key={query + "-" + fav + group + grid}
         onScroll={hide}
       >
         {options.map((x) => {

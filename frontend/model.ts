@@ -199,11 +199,29 @@ export function applyWornSkins(p: Player): Plan {
   for (const side of sides) {
     const team = out.teams[side];
     for (const slot of ownedSlots(p, side)) {
-      const { id, finish, worn } = original(p, side, slot)!;
+      const found = original(p, side, slot);
+      if (!found) continue;
+      const { id, finish, worn } = found;
       if (slot === 42 && isKnife(id) && guns[id]) team.knife = id;
-      if (!finish || !worn) continue;
+      const gun = guns[id];
+      if (
+        !gun ||
+        !finish ||
+        !worn ||
+        !Number.isFinite(worn.seed) ||
+        !Number.isFinite(worn.wear)
+      )
+        continue;
+      const template = team.picks[id];
+      const base: Choice =
+        template &&
+        template.id === id &&
+        typeof template.keep === "boolean" &&
+        (template.stickers === null || Array.isArray(template.stickers))
+          ? template
+          : standard(gun, "keep");
       team.picks[id] = {
-        ...team.picks[id],
+        ...base,
         kit: finish.id,
         seed: clamp(Math.round(worn.seed), 0, 1000),
         wear: clamp(worn.wear, finish.min, finish.max),
@@ -311,105 +329,215 @@ export function selectKit(p: Choice, s: Skin): Choice {
 }
 const inRange = (x: number, min: number, max: number) =>
   Number.isFinite(x) && x >= min && x <= max;
-function invalid(): never {
-  throw Error("方案格式或装备参数无效，请选择本工具导出的 JSON 配置。");
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
-function checked(x: Choice, legacy: boolean): Choice {
-  const g = guns[x?.id],
-    s = g?.skins.find((v) => v.id === x.kit);
+function invalid(detail?: string): never {
+  throw new Error(
+    "方案格式或装备参数无效" +
+      (detail ? "（" + detail + "）" : "") +
+      "，请选择本工具导出的 JSON 配置。",
+  );
+}
+function checked(raw: unknown, legacy: boolean, where = "装备"): Choice {
+  if (!isRecord(raw)) invalid(where + "不是有效对象");
+  const { id, kit, seed, wear, keep } = raw;
+  const g = typeof id === "number" ? guns[id] : undefined,
+    s = g?.skins.find((v) => v.id === kit);
   if (
+    !g ||
     !s ||
-    !Number.isInteger(x.id) ||
-    !Number.isInteger(x.seed) ||
-    !inRange(x.seed, 0, 1000) ||
-    !Number.isFinite(x.wear) ||
-    typeof x.keep !== "boolean"
+    typeof id !== "number" ||
+    !Number.isInteger(id) ||
+    typeof seed !== "number" ||
+    !Number.isInteger(seed) ||
+    !inRange(seed, 0, 1000) ||
+    typeof wear !== "number" ||
+    !Number.isFinite(wear) ||
+    typeof keep !== "boolean"
   )
-    invalid();
-  if (!legacy && !inRange(x.wear, s.min, s.max)) invalid();
+    invalid(where + "参数无效或涂装 ID 已过期");
+  if (!legacy && !inRange(wear, s.min, s.max)) invalid(where + "磨损超出范围");
   // 刀具不支持印花：即使旧草稿里误存了空数组或印花列表，也统一归一化为 null。
-  const stickers = legacy || x.id >= 500 ? null : x.stickers;
+  const stickers = legacy || id >= 500 ? null : raw.stickers;
+  const cleanStickers: Sticker[] = [];
   if (stickers !== null) {
-    if (
-      !Array.isArray(stickers) ||
-      stickers.length > 5 ||
-      new Set(stickers.map((y) => y.slot)).size !== stickers.length
-    )
-      invalid();
-    for (const y of stickers)
+    if (!Array.isArray(stickers) || stickers.length > 5)
+      invalid(where + "印花列表无效");
+    const slots = new Set<number>();
+    for (const y of stickers) {
+      if (!isRecord(y)) invalid(where + "包含无效印花条目");
+      const { slot, id: sid, wear: sw, rotation } = y;
       if (
-        !Number.isInteger(y.slot) ||
-        !inRange(y.slot, 0, 4) ||
-        !Number.isInteger(y.id) ||
-        !inRange(y.id, 1, 1e6) ||
-        !inRange(y.wear, 0, 1) ||
-        !inRange(y.rotation, -180, 180)
+        typeof slot !== "number" ||
+        !Number.isInteger(slot) ||
+        !inRange(slot, 0, 4) ||
+        slots.has(slot) ||
+        typeof sid !== "number" ||
+        !Number.isInteger(sid) ||
+        !inRange(sid, 1, 1e6) ||
+        typeof sw !== "number" ||
+        !inRange(sw, 0, 1) ||
+        typeof rotation !== "number" ||
+        !inRange(rotation, -180, 180)
       )
-        invalid();
+        invalid(where + "印花参数无效");
+      slots.add(slot);
+      cleanStickers.push({
+        slot,
+        id: sid,
+        wear: sw,
+        rotation,
+      });
+    }
   }
   return {
-    id: x.id,
+    id,
     kit: s.id,
-    seed: x.seed,
-    keep: x.keep,
-    wear: clamp(x.wear, s.min, s.max),
-    stickers,
+    seed,
+    keep,
+    wear: clamp(wear, s.min, s.max),
+    stickers: stickers === null ? null : cleanStickers,
   };
 }
 export function readPlan(raw: unknown): Plan {
   const p = preset("keep");
   if (Array.isArray(raw)) {
     if (!raw.length) invalid();
+    const items = raw.map((v, i) =>
+      checked(v, true, "第 " + (i + 1) + " 项装备"),
+    );
     for (const side of sides)
-      for (const v of raw) {
-        const x = checked(v, true);
+      for (const x of items) {
         p.teams[side].picks[x.id] = x;
         if (isKnife(x.id) && !x.keep) p.teams[side].knife = x.id;
       }
     return p;
   }
-  const source = raw as Plan;
-  if (source?.version !== 3) invalid();
+  if (!isRecord(raw) || raw.version !== 3 || !isRecord(raw.teams)) invalid();
   for (const side of sides) {
-    const t = source.teams?.[side];
+    const t = raw.teams[side];
     if (
-      !t ||
+      !isRecord(t) ||
+      typeof t.knife !== "number" ||
       !knives.some((g) => g.id === t.knife) ||
-      !t.picks ||
+      !isRecord(t.picks) ||
       !Object.keys(t.picks).length
     )
-      invalid();
+      invalid("阵营 " + side + " 数据不完整");
     p.teams[side].knife = t.knife;
     for (const [id, value] of Object.entries(t.picks)) {
-      if (String(value.id) !== id) invalid();
-      p.teams[side].picks[value.id] = checked(value, false);
+      if (!isRecord(value) || String(value.id) !== id)
+        invalid("阵营 " + side + " 武器键值不匹配：" + id);
+      const x = checked(value, false, "阵营 " + side + " 武器 " + id);
+      p.teams[side].picks[x.id] = x;
     }
   }
   return p;
 }
 export function restore(raw: unknown): Settings {
-  if (!raw) return initial();
-  const x = raw as Settings;
-  if (
-    x.version !== 3 ||
-    !Array.isArray(x.saved) ||
-    !Array.isArray(x.favorites) ||
-    !x.favorites.every((f) => typeof f === "string")
-  )
-    invalid();
-  const saved = x.saved.map((s) => {
-    if (typeof s.name !== "string" || !Number.isFinite(s.updated)) invalid();
-    return { name: s.name, updated: s.updated, plan: readPlan(s.plan) };
-  });
+  if (raw === null || raw === undefined) return initial();
+  if (!isRecord(raw) || raw.version !== 3) invalid("配置根结构或版本无效");
+  const saved: Save[] = [];
+  if (Array.isArray(raw.saved)) {
+    for (let i = 0; i < raw.saved.length; i++) {
+      const s: unknown = raw.saved[i];
+      try {
+        if (
+          !isRecord(s) ||
+          typeof s.name !== "string" ||
+          typeof s.updated !== "number" ||
+          !Number.isFinite(s.updated)
+        )
+          invalid("配置库第 " + (i + 1) + " 项元数据无效");
+        saved.push({
+          name: s.name,
+          updated: s.updated,
+          plan: readPlan(s.plan),
+        });
+      } catch (e) {
+        console.warn(
+          "已跳过损坏或含过期涂装的配置方案（第 " + (i + 1) + " 项）：",
+          e,
+        );
+      }
+    }
+  } else {
+    console.warn("配置库 saved 字段无效，已按空列表恢复。");
+  }
+  if (!Array.isArray(raw.favorites))
+    console.warn("收藏夹字段无效，已按空列表恢复。");
+  const fallback = initial();
+  let draft = fallback.draft;
+  try {
+    draft = readPlan(raw.draft);
+  } catch (e) {
+    console.warn("草稿包含无效或过期装备参数，已回退为默认草稿：", e);
+  }
   return {
     version: 3,
-    theme: x.theme === "light" ? "light" : "dark",
-    galleryView: x.galleryView === "list" ? "list" : "grid",
-    side: x.side === 3 ? 3 : 2,
-    draft: readPlan(x.draft),
-    favorites: x.favorites,
+    theme: raw.theme === "dark" ? "dark" : "light",
+    galleryView: raw.galleryView === "list" ? "list" : "grid",
+    side: raw.side === 3 ? 3 : 2,
+    draft,
+    favorites: Array.isArray(raw.favorites)
+      ? raw.favorites.filter((f): f is string => typeof f === "string")
+      : [],
     saved,
     preferredPlayer:
-      typeof x.preferredPlayer === "string" ? x.preferredPlayer : undefined,
+      typeof raw.preferredPlayer === "string" ? raw.preferredPlayer : undefined,
   };
+}
+// Compares against each player's replay-worn baseline so opening another replay
+// can warn before discarding both the active draft and stashed player drafts.
+export function hasUnsavedDrafts(
+  m: Match,
+  playerId: string | undefined,
+  draft: Plan,
+  stashed: ReadonlyMap<string, Plan>,
+): boolean {
+  const players = new Map(m.info.players.map((p) => [p.id, p]));
+  const sameStickers = (a: Sticker[] | null, b: Sticker[] | null) =>
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.length === b.length &&
+      a.every((s, i) => {
+        const t = b[i];
+        return (
+          s.slot === t.slot &&
+          s.id === t.id &&
+          s.wear === t.wear &&
+          s.rotation === t.rotation
+        );
+      }));
+  const sameChoice = (a: Choice, b: Choice) =>
+    a.id === b.id &&
+    a.kit === b.kit &&
+    a.seed === b.seed &&
+    a.wear === b.wear &&
+    a.keep === b.keep &&
+    sameStickers(a.stickers, b.stickers);
+  const same = (a: Plan, b: Plan): boolean => {
+    if (a.version !== b.version) return false;
+    for (const side of sides) {
+      const at = a.teams[side];
+      const bt = b.teams[side];
+      const keys = Object.keys(at.picks);
+      if (at.knife !== bt.knife || keys.length !== Object.keys(bt.picks).length)
+        return false;
+      for (const k of keys) {
+        const x = at.picks[Number(k)];
+        const y = bt.picks[Number(k)];
+        if (!x || !y || !sameChoice(x, y)) return false;
+      }
+    }
+    return true;
+  };
+  for (const [id, plan] of stashed) {
+    const p = players.get(id);
+    if (!p || !same(plan, applyWornSkins(p))) return true;
+  }
+  const current = playerId ? players.get(playerId) : undefined;
+  return !!current && !same(draft, applyWornSkins(current));
 }
