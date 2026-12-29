@@ -26,6 +26,12 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Write-PlanOutputs([hashtable]$Values) {
+    if ($DryRun -or [string]::IsNullOrWhiteSpace($env:GITHUB_OUTPUT)) { return }
+    $lines = ($Values.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)`n" }) -join ''
+    [System.IO.File]::AppendAllText($env:GITHUB_OUTPUT, $lines, [System.Text.UTF8Encoding]::new($false))
+}
+
 function Set-VersionInFile([string]$Path, [string]$Pattern, [string]$Replacement) {
     $text = Get-Content -LiteralPath $Path -Raw
     if ([regex]::Matches($text, $Pattern).Count -eq 0) {
@@ -95,9 +101,7 @@ $currentTagName = "v$pkgVersionText"
 if (-not $stableTags.ContainsKey($currentTagName) -and ($null -eq $maxTag -or $pkgVersion -gt $maxTag)) {
     $sha = (git rev-parse HEAD).Trim()
     Write-Output "Mode=release: main version $pkgVersion has no tag yet (last tag: $lastTagName)."
-    if (-not $DryRun -and $env:GITHUB_OUTPUT) {
-        "mode=release`nversion=$pkgVersionText`ntag=$currentTagName`nsha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-    }
+    Write-PlanOutputs @{ mode = 'release'; version = $pkgVersionText; tag = $currentTagName; sha = $sha }
     return
 }
 
@@ -116,9 +120,7 @@ $hasReleasable = $hasBreaking -or ($featSubjects.Count -gt 0) -or ($fixSubjects.
 
 if (-not $hasReleasable) {
     Write-Output "Mode=noop: no releasable Conventional Commits since $lastTagName ($($subjects.Count) non-release commits)."
-    if (-not $DryRun -and $env:GITHUB_OUTPUT) {
-        'mode=noop' | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-    }
+    Write-PlanOutputs @{ mode = 'noop' }
     return
 }
 
@@ -228,7 +230,5 @@ if (-not $DryRun) {
         Write-Output "Auto-approve skipped (workflow_dispatch CI still runs): $($_.Exception.Message)"
     }
 
-    if ($env:GITHUB_OUTPUT) {
-        "mode=pr`nversion=$version`ntag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-    }
+    Write-PlanOutputs @{ mode = 'pr'; version = $version; tag = $tag }
 }

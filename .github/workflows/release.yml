@@ -50,6 +50,7 @@ jobs:
           fetch-depth: 0
 
       - name: Compute plan / update Release PR
+        id: plan
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
