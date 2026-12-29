@@ -213,6 +213,21 @@ if (-not $DryRun) {
     gh workflow run ci.yml --repo $repo --ref autorelease/main
     if ($LASTEXITCODE -ne 0) { throw 'dispatch ci.yml for Release PR failed' }
 
+    # First-time bot PR runs may sit at action_required; best-effort approve them
+    # (non-fatal: the workflow_dispatch CI run above also checks this commit).
+    Start-Sleep -Seconds 4
+    try {
+        $pendingRuns = (gh api "repos/$repo/actions/runs?event=pull_request&per_page=10" --jq ".workflow_runs[] | select(.head_branch==\"autorelease/main\" and .conclusion==\"action_required\") | .id" 2>$null) -split "`n"
+        foreach ($rid in $pendingRuns) {
+            if ($rid -match '^\d+$') {
+                gh api -X POST "repos/$repo/actions/runs/$rid/approve" 2>&1 | Out-Null
+                Write-Output "Auto-approved action_required CI run $rid"
+            }
+        }
+    } catch {
+        Write-Output "Auto-approve skipped (workflow_dispatch CI still runs): $($_.Exception.Message)"
+    }
+
     if ($env:GITHUB_OUTPUT) {
         "mode=pr`nversion=$version`ntag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
     }
