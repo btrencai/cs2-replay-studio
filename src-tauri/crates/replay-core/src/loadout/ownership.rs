@@ -134,7 +134,7 @@ pub fn original(schema: &Schema, e: &crate::entity::state::Entity) -> i64 {
     if lo < 0 || hi < 0 {
         return 0;
     }
-    (hi << 32) | (lo & 0xffffffff)
+    (((hi as u64) & 0xffff_ffff) << 32 | ((lo as u64) & 0xffff_ffff)) as i64
 }
 
 /// Whether `user` is the original owner of `e`.
@@ -149,7 +149,7 @@ pub fn original_matches(schema: &Schema, e: &crate::entity::state::Entity, user:
     }
     let hi = num(schema, e, "m_OriginalOwnerXuidHigh");
     if hi >= 0 {
-        return ((hi << 32) | (lo & 0xffffffff)) == user;
+        return ((((hi as u64) & 0xffff_ffff) << 32) | ((lo as u64) & 0xffff_ffff)) as i64 == user;
     }
     (lo as u32 as i64) == (user as u32 as i64)
 }

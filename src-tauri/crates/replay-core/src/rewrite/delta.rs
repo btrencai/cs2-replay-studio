@@ -88,7 +88,10 @@ pub fn replace(
     if vals.is_empty() {
         return Err("unexpected zero fields".into());
     }
-    let end = vals.last().unwrap().b;
+    let end = vals
+        .last()
+        .ok_or_else(|| "unexpected zero fields".to_string())?
+        .b;
     let mut rebuild = false;
 
     // Remove obsolete children when a new sticker list is shorter.

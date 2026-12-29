@@ -21,7 +21,7 @@ pub fn count_messages(body: &[u8]) -> usize {
         if (size as i64) * 8 + after > (data.len() as i64) * 8 {
             break;
         }
-        if r.read_bytes_owned(size as usize).is_err() {
+        if r.skip_bytes(size as usize).is_err() {
             break;
         }
         n += 1;
@@ -43,7 +43,7 @@ pub fn messages(body: &[u8]) -> Vec<(u32, usize)> {
         if (size as i64) * 8 + after > (data.len() as i64) * 8 {
             break;
         }
-        if r.read_bytes_owned(size as usize).is_err() {
+        if r.skip_bytes(size as usize).is_err() {
             break;
         }
         out.push((mt, size as usize));

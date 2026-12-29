@@ -110,7 +110,7 @@ impl ObserveState {
         let (id, user): (i32, i64) = if cname == PAWN {
             (5030, pawn_owner(schema, store, d.e_idx)) // Gloves
         } else {
-            let id = num(schema, e, DEF) as i32;
+            let id = num(schema, e, DEF).clamp(0, i64::from(i32::MAX)) as i32;
             let user = who(schema, store, d.e_idx);
             if !full_snapshot {
                 let key = (d.e_idx, e.serial);
@@ -301,6 +301,9 @@ pub fn watched_class(name: &str) -> bool {
 /// Resolve a field path to its dotted field name (Go `getNameForFieldPath`).
 /// Uses schema serializer names; returns None if cannot resolve.
 pub fn get_name_for_field_path(schema: &Schema, e: &Entity, fp: &[i32]) -> Option<String> {
+    if fp.is_empty() {
+        return None;
+    }
     let cls = schema.classes.get(&e.class_id)?;
     let sid = cls.serializer?;
     let mut out = Vec::new();
@@ -316,7 +319,8 @@ fn name_in_serializer(
     pos: usize,
     out: &mut Vec<String>,
 ) -> Option<()> {
-    let fid = *schema.serializers[sid].fields.get(fp[pos] as usize)?;
+    let fp_idx = usize::try_from(*fp.get(pos)?).ok()?;
+    let fid = *schema.serializers.get(sid)?.fields.get(fp_idx)?;
     name_in_field(schema, e, fid, fp, pos + 1, out)
 }
 
@@ -329,7 +333,7 @@ fn name_in_field(
     out: &mut Vec<String>,
 ) -> Option<()> {
     use crate::schema::model::FieldModel;
-    let f = &schema.fields[fid];
+    let f = schema.fields.get(fid)?;
     out.push(f.name.clone());
     let last = fp.len() - 1;
     match f.model {

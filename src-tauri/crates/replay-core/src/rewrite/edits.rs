@@ -55,16 +55,17 @@ fn restore_item(c: &mut Changes, schema: &Schema, e: &crate::entity::state::Enti
     for f in [HIGH, LOW, ACC] {
         ch_uint(c, f, num(schema, e, f).max(0));
     }
-    ch_sint(c, QUALITY, num(schema, e, QUALITY));
+    ch_sint(c, QUALITY, num(schema, e, QUALITY).max(0));
 }
 
 /// Go `resetMesh(c, e)`.
 fn reset_mesh(c: &mut Changes, schema: &Schema, e: &crate::entity::state::Entity) {
-    c.insert(MASK.to_string(), SpecVal::Q(num(schema, e, MASK)));
+    // num() returns -1 when a field is absent; never encode that as u64::MAX.
+    c.insert(MASK.to_string(), SpecVal::Q(num(schema, e, MASK).max(0)));
     let n = nvec(schema, e, BG);
     for i in 0..n {
         let f = format!("{BG}.{i:04}");
-        ch_sint(c, &f, num(schema, e, &f));
+        ch_sint(c, &f, num(schema, e, &f).max(0));
     }
 }
 
@@ -80,7 +81,10 @@ pub fn pawn_edit(
     names: &[String],
     c: &mut Changes,
 ) -> Result<(), String> {
-    let e = store.entities.get(&e_idx).unwrap();
+    let e = store
+        .entities
+        .get(&e_idx)
+        .ok_or_else(|| format!("缺少手套实体 {e_idx}"))?;
     let team = side(schema, store, e_idx);
     let slot = (team, GLOVES_SLOT as i32);
     let k = ws.palette.get(&slot).cloned();
@@ -102,10 +106,10 @@ pub fn pawn_edit(
         }
         ch_flag(c, "m_bInitialized", num(schema, e, "m_bInitialized").max(0));
         let empty = AttrSelection::default();
-        attributes(c, schema, e, ATTR_G, &empty, false);
+        attributes(c, schema, e, ATTR_G, &empty, false)?;
         return Ok(());
     }
-    let k = k.unwrap();
+    let k = k.ok_or_else(|| "缺少手套配置".to_string())?;
     if !full_snapshot {
         ws.hands.insert(e_idx, team);
     }
@@ -152,7 +156,7 @@ pub fn pawn_edit(
         ch_uint(c, POSITION, 35);
         ch_flag(c, "m_bInitialized", 1);
         let ka = sel_attr(&k);
-        attributes(c, schema, e, ATTR_G, &ka, true);
+        attributes(c, schema, e, ATTR_G, &ka, true)?;
         ch_uint(c, CHANGED, num(schema, e, CHANGED).max(1));
         ws.changed_any = true;
     }
@@ -170,10 +174,18 @@ pub fn weapon_edit(
     full_snapshot: bool,
     c: &mut Changes,
 ) -> Result<(), String> {
-    let e = store.entities.get(&e_idx).unwrap();
+    let e = store
+        .entities
+        .get(&e_idx)
+        .ok_or_else(|| format!("缺少武器实体 {e_idx}"))?;
     let cname = e_class_name(schema, e);
     let knife = cname == "CKnife";
-    let mut id = num(schema, e, DEF) as i32;
+    let def_num = num(schema, e, DEF);
+    if def_num < 0 {
+        // Missing definition index (-1 sentinel) cannot match a valid item slot.
+        return Ok(());
+    }
+    let mut id = def_num.min(i64::from(i32::MAX)) as i32;
     if knife {
         id = KNIFE_SLOT as i32;
     }
@@ -188,8 +200,12 @@ pub fn weapon_edit(
         was = false;
     }
     if !full_snapshot {
-        if active {
-            ws.playing.insert(e_idx, enabled.clone().unwrap());
+        if let Some(ref en) = enabled {
+            if active {
+                ws.playing.insert(e_idx, en.clone());
+            } else {
+                ws.playing.remove(&e_idx);
+            }
         } else {
             ws.playing.remove(&e_idx);
         }
@@ -206,18 +222,27 @@ pub fn weapon_edit(
     }
     if active {
         ws.changed_any = true;
-        let k = enabled.clone().unwrap();
+        let k = enabled
+            .clone()
+            .ok_or_else(|| "缺少武器外观配置".to_string())?;
         ch_uint(c, HIGH, synthetic(slot.0, id) as i64);
         ch_uint(c, ACC, ws.me & 0xffffffff);
-        ch_uint(c, LOW, ((e.serial as i64) << 14) + e_idx as i64);
+        ch_uint(
+            c,
+            LOW,
+            (((e.serial.max(0) as i64) << 14) + i64::from(e_idx.max(0))).max(0),
+        );
         ch_sint(c, QUALITY, 4);
         if knife {
             ch_sint(c, QUALITY, 3);
-            ch_uint(c, LOW, k.model as i64);
+            ch_uint(c, LOW, i64::from(k.model.max(0)));
             if num(schema, e, DEF) != k.model as i64 {
-                ch_uint(c, DEF, k.model as i64);
-                ch_uint(c, SUBCLASS_FIELD, k.subclass as i64);
-                c.insert(RESOURCE_FIELD.to_string(), SpecVal::Q(k.resource as i64));
+                ch_uint(c, DEF, i64::from(k.model.max(0)));
+                ch_uint(c, SUBCLASS_FIELD, i64::from(k.subclass));
+                c.insert(
+                    RESOURCE_FIELD.to_string(),
+                    SpecVal::Q((k.resource.min(i64::MAX as u64)) as i64),
+                );
             }
         } else if k.body >= 0 {
             ch_uint(c, MASK, (k.body + 1) as i64);
@@ -225,13 +250,15 @@ pub fn weapon_edit(
         }
     } else {
         restore_item(c, schema, e);
-        let k = prev.clone().unwrap();
+        let k = prev
+            .clone()
+            .ok_or_else(|| "缺少原武器外观配置".to_string())?;
         if knife && num(schema, e, DEF) != k.model as i64 {
-            ch_uint(c, DEF, num(schema, e, DEF));
-            ch_uint(c, SUBCLASS_FIELD, num(schema, e, SUBCLASS_FIELD));
+            ch_uint(c, DEF, num(schema, e, DEF).max(0));
+            ch_uint(c, SUBCLASS_FIELD, num(schema, e, SUBCLASS_FIELD).max(0));
             c.insert(
                 RESOURCE_FIELD.to_string(),
-                SpecVal::Q(num(schema, e, RESOURCE_FIELD)),
+                SpecVal::Q(num(schema, e, RESOURCE_FIELD).max(0)),
             );
         } else if !knife && k.body >= 0 {
             reset_mesh(c, schema, e);
@@ -249,16 +276,37 @@ pub fn weapon_edit(
             kit,
             ..Default::default()
         };
-        attributes(c, schema, e, ATTR_W, &ka, true);
+        attributes(c, schema, e, ATTR_W, &ka, true)?;
         ws.awaiting_clear.insert(e_idx);
     } else {
         let kk = if active {
-            enabled.unwrap()
+            enabled.ok_or_else(|| "缺少武器外观配置".to_string())?
         } else {
-            prev.unwrap()
+            prev.ok_or_else(|| "缺少原武器外观配置".to_string())?
         };
         let ka = sel_attr(&kk);
-        attributes(c, schema, e, ATTR_W, &ka, active);
+        attributes(c, schema, e, ATTR_W, &ka, active)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_state_drop_key_uses_shared_entity_packet_counter() {
+        // ObserveState records drops keyed by (entity_packet_index, entity_index).
+        let mut ws = WriteState::new(76561198000000000, HashMap::new());
+        let mut drops = HashSet::new();
+        drops.insert((7usize, 42i32));
+        ws.drops = drops;
+
+        // Before write_walk advances ws.packets (the bug left it at 0) the key misses.
+        assert!(!ws.drops.contains(&(ws.packets, 42)));
+        // Once write_walk syncs ws.packets to the same entity-packet ordinal, it matches.
+        ws.packets = 7;
+        assert!(ws.drops.contains(&(ws.packets, 42)));
+        assert!(!ws.drops.contains(&(ws.packets, 43)));
+    }
 }

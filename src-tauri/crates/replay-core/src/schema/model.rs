@@ -182,14 +182,15 @@ impl Schema {
             } else {
                 Decoder::Unsigned64
             }),
-            "Vector" | "VectorWS" | "Vector2D" | "Vector4D" | "Quaternion" | "CTransform" => {
+            "Vector" | "VectorWS" | "Vector2D" | "Vector4D" | "Quaternion" | "CTransform"
+            | "CTransformWS" => {
                 if (bt == "Vector" || bt == "VectorWS") && f.encoder == "normal" {
                     return Some(Decoder::VectorNormal);
                 }
                 let n = match bt {
                     "Vector2D" => 2,
                     "Vector4D" | "Quaternion" => 4,
-                    "CTransform" => 6,
+                    "CTransform" | "CTransformWS" => 6,
                     _ => 3,
                 };
                 let d = float_factory(f);
@@ -270,6 +271,7 @@ fn fixed_width_decoder(encoder: &str, base_type: &str) -> Option<Decoder> {
         "Vector4D",
         "Quaternion",
         "CTransform",
+        "CTransformWS",
         "CStrongHandle",
         "QAngle",
     ];

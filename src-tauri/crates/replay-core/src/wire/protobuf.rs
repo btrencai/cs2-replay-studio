@@ -5,6 +5,7 @@
 //! explicit-zero distinctions are preserved — we only replace the target field.
 
 use super::WireError;
+use crate::limits::checked_add;
 
 pub const WIRE_VARINT: u8 = 0;
 pub const WIRE_FIXED64: u8 = 1;
@@ -21,14 +22,18 @@ fn consume_field(b: &[u8]) -> Result<(u64, u8, usize), WireError> {
     let l = match wire_type {
         WIRE_VARINT => {
             let (_, n) = consume_varint(b, klen)?;
-            klen + n
+            checked_add(klen, n).ok_or(WireError::BadInput("field length overflow"))?
         }
-        WIRE_FIXED64 => klen + 8,
+        WIRE_FIXED64 => checked_add(klen, 8).ok_or(WireError::BadInput("field length overflow"))?,
         WIRE_BYTES => {
             let (len, n) = consume_varint(b, klen)?;
-            klen + n + len as usize
+            let len_usize =
+                usize::try_from(len).map_err(|_| WireError::BadInput("bytes length overflow"))?;
+            checked_add(klen, n)
+                .and_then(|s| checked_add(s, len_usize))
+                .ok_or(WireError::BadInput("bytes length overflow"))?
         }
-        WIRE_FIXED32 => klen + 4,
+        WIRE_FIXED32 => checked_add(klen, 4).ok_or(WireError::BadInput("field length overflow"))?,
         WIRE_START_GROUP | WIRE_END_GROUP => {
             return Err(WireError::BadInput("group not supported"))
         }
@@ -48,11 +53,15 @@ pub fn consume_varint(b: &[u8], from: usize) -> Result<(u64, usize), WireError> 
     while i < b.len() && s < 64 {
         let c = b[i];
         i += 1;
-        if s < 64 {
-            x |= ((c & 0x7f) as u64) << s;
+        if s == 63 && (c & 0x7f) > 1 {
+            return Err(WireError::BadInput("varint overflows uint64"));
         }
+        x |= ((c & 0x7f) as u64) << s;
         if c < 0x80 {
-            return Ok((x, i - from));
+            let n = i
+                .checked_sub(from)
+                .ok_or(WireError::BadInput("varint offset underflow"))?;
+            return Ok((x, n));
         }
         s += 7;
     }
@@ -67,11 +76,13 @@ pub fn consume_tag(b: &[u8]) -> Result<(u64, usize), WireError> {
 /// Consume a length-delimited payload; returns (payload, bytes consumed after tag).
 pub fn consume_bytes(b: &[u8], from: usize) -> Result<(&[u8], usize), WireError> {
     let (len, n) = consume_varint(b, from)?;
-    let end = from + n + len as usize;
-    if end > b.len() {
-        return Err(WireError::Eof);
-    }
-    Ok((&b[from + n..end], n + len as usize))
+    let len_usize =
+        usize::try_from(len).map_err(|_| WireError::BadInput("bytes length overflow"))?;
+    let start = checked_add(from, n).ok_or(WireError::BadInput("bytes offset overflow"))?;
+    let end = checked_add(start, len_usize).ok_or(WireError::Eof)?;
+    let slice = b.get(start..end).ok_or(WireError::Eof)?;
+    let consumed = checked_add(n, len_usize).ok_or(WireError::Eof)?;
+    Ok((slice, consumed))
 }
 
 /// Raw `getPB`: find the first occurrence of bytes field `id` and return its content.
@@ -84,7 +95,7 @@ pub fn get_pb(b: &[u8], id: u64) -> Option<&[u8]> {
             let (payload, _) = consume_bytes(rest, klen).ok()?;
             return Some(payload);
         }
-        rest = &rest[l..];
+        rest = rest.get(l..)?;
     }
     None
 }
@@ -97,15 +108,22 @@ pub fn set_pb(b: &[u8], id: u64, body: &[u8]) -> Result<Vec<u8>, WireError> {
         let (num, t, l) = consume_field(&b[i..])?;
         if num == id && t == WIRE_BYTES {
             let (_, klen) = consume_tag(&b[i..])?;
-            let mut out = Vec::with_capacity(b.len() + body.len());
-            out.extend_from_slice(&b[..i + klen]);
+            let cap = checked_add(b.len(), body.len())
+                .ok_or(WireError::BadInput("protobuf message too large"))?;
+            let mut out = Vec::with_capacity(cap);
+            let key_end =
+                checked_add(i, klen).ok_or(WireError::BadInput("protobuf offset overflow"))?;
+            let next = checked_add(i, l).ok_or(WireError::BadInput("protobuf offset overflow"))?;
+            let head = b.get(..key_end).ok_or(WireError::Eof)?;
+            let tail = b.get(next..).ok_or(WireError::Eof)?;
+            out.extend_from_slice(head);
             // AppendBytes: varint length + body.
             append_varint(&mut out, body.len() as u64);
             out.extend_from_slice(body);
-            out.extend_from_slice(&b[i + l..]);
+            out.extend_from_slice(tail);
             return Ok(out);
         }
-        i += l;
+        i = checked_add(i, l).ok_or(WireError::BadInput("protobuf offset overflow"))?;
     }
     Err(WireError::BadInput("field not found"))
 }
@@ -124,6 +142,52 @@ pub fn read_varint(b: &[u8], k: &mut usize) -> Result<u64, WireError> {
     if n == 0 {
         return Err(WireError::BadInput("invalid varint"));
     }
-    *k += n;
+    *k = checked_add(*k, n).ok_or(WireError::BadInput("varint offset overflow"))?;
     Ok(x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn malformed_varints_and_lengths_return_errors() {
+        // Unterminated varint.
+        assert!(consume_varint(&[0x80, 0x80], 0).is_err());
+        // 11-byte overlong varint.
+        assert!(consume_varint(&[0x80; 11], 0).is_err());
+        // 10th byte overflows u64.
+        let mut over = vec![0xFFu8; 9];
+        over.extend_from_slice(&[0x7F, 0x00]);
+        assert!(consume_varint(&over, 0).is_err());
+        assert!(consume_varint(&[0x01], 5).is_err());
+
+        // Length-delimited field declaring huge length (u64::MAX or > usize).
+        for len_var in [
+            vec![0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01],
+            vec![0x80, 0x80, 0x80, 0x80, 0x10], // 2^28? plus bigger below
+            vec![0x80, 0x80, 0x80, 0x80, 0x80, 0x01], // 2^35
+        ] {
+            let mut msg = vec![0x0Au8]; // field 1, wire type 2
+            msg.extend_from_slice(&len_var);
+            assert!(consume_field(&msg).is_err(), "len_var={len_var:?}");
+            assert!(get_pb(&msg, 1).is_none());
+            assert!(set_pb(&msg, 1, b"x").is_err());
+        }
+
+        // Length prefix itself overflows on addition.
+        let mut msg = vec![0x0A];
+        msg.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]); // 0xFFFFFFFF
+        msg.extend_from_slice(&[1, 2, 3]);
+        assert!(consume_bytes(&msg, 1).is_err());
+        assert!(get_pb(&msg, 1).is_none());
+    }
+
+    #[test]
+    fn fixed_width_fields_respect_bounds() {
+        assert!(consume_field(&[0x09, 1, 2]).is_err()); // fixed64 truncated
+        assert!(consume_field(&[0x0D, 1, 2]).is_err()); // fixed32 truncated
+        assert!(consume_field(&[0x0B]).is_err()); // group unsupported
+        assert!(consume_field(&[0x07]).is_err()); // wire type 7 invalid
+    }
 }

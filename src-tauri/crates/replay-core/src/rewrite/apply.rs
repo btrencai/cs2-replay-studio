@@ -48,7 +48,7 @@ pub fn apply_items(
     packet: usize,
     assertions: &mut Vec<Assertion>,
 ) -> Result<Option<Vec<u8>>, String> {
-    let src = m.entity_data.clone().unwrap_or_default();
+    let src: &[u8] = m.entity_data.as_deref().unwrap_or_default();
     let mut w = Writer::new();
     let mut last = 0usize;
 
@@ -65,12 +65,13 @@ pub fn apply_items(
         if c.is_empty() {
             continue;
         }
-        w.span(&src, last, d.start as usize)
-            .map_err(|e| e.to_string())?;
+        let start_usize =
+            usize::try_from(d.start).map_err(|_| format!("invalid span start {}", d.start))?;
+        w.span(src, last, start_usize).map_err(|e| e.to_string())?;
         let before = w.pos;
         let end = match replace(
             &mut w,
-            &src,
+            src,
             d.start,
             d.vals.clone(),
             &c,
@@ -87,7 +88,7 @@ pub fn apply_items(
                 ))
             }
         };
-        last = end as usize;
+        last = usize::try_from(end).map_err(|_| format!("invalid end bit {end}"))?;
         // find span by begin and update its nbits
         let mut found = false;
         for sp in spans.iter_mut() {
@@ -113,7 +114,6 @@ pub fn apply_items(
     if last == 0 {
         return Ok(None);
     }
-    w.span(&src, last, end_ent_bits)
-        .map_err(|e| e.to_string())?;
+    w.span(src, last, end_ent_bits).map_err(|e| e.to_string())?;
     Ok(Some(w.out))
 }

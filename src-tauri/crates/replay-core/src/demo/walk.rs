@@ -1,15 +1,16 @@
 //! Full DEM walk: drives the Schema + EntityStore over the frame stream
 //! (the read-only "inspect" path). Mirrors Go offline.go `walk` with mode=inspect.
 //!
-//! Stage 3 checkpoint: decode every entity packet and verify the entity
-//! length table (`CSVCMsg_PacketEntities.serialized_entities`) matches the
-//! bit lengths actually consumed.
+//! Decodes every entity packet, verifies the entity length table
+//! (`CSVCMsg_PacketEntities.serialized_entities`) against consumed bit lengths,
+//! and streams frames through `FrameIter` so decompressed bodies are not buffered
+//! for the whole demo at once.
 
 use std::collections::HashMap;
 
 use sha2::{Digest, Sha256};
 
-use super::frame::FrameKind;
+use super::frame::{parse_header, raw_frames_iter, FrameKind, HEADER_LEN};
 use crate::entity::state::{on_packet_entities_with_end, EntityStore, FieldSpan};
 use crate::loadout::observe::ObserveState;
 use crate::schema::model::Schema;
@@ -21,7 +22,6 @@ type NewParserFn<'a> = dyn FnMut(
         &Option<crate::wire::CsvcMsgServerInfo>,
         &[u8],
         &Option<crate::wire::CDemoClassInfo>,
-        &HashMap<i32, Vec<u8>>,
     ) -> Result<Schema, String>
     + 'a;
 
@@ -40,38 +40,78 @@ pub struct WalkStats {
     pub digest: [u8; 32],
 }
 
-/// Parse a `CDemoStringTables` into the `instancebaseline` map (empty string keys skipped).
-pub fn read_string_tables(data: &[u8], baselines: &mut HashMap<i32, Vec<u8>>) {
-    if let Ok(tt) = <crate::wire::CDemoStringTables as prost::Message>::decode(data) {
-        for tab in &tt.tables {
-            if tab.table_name.as_deref() == Some("instancebaseline") {
-                for item in &tab.items {
-                    let Some(s) = item.str.as_deref() else {
-                        continue;
-                    };
-                    let Ok(id) = s.parse::<i32>() else { continue };
-                    if let Some(v) = &item.data {
-                        if !v.is_empty() {
-                            baselines.insert(id, v.clone());
-                        }
+/// Parse a `CDemoStringTables` into the `instancebaseline` map (empty string keys
+/// skipped). Returns `true` when at least one baseline entry changed.
+pub(crate) fn read_string_tables_checked(
+    data: &[u8],
+    baselines: &mut HashMap<i32, Vec<u8>>,
+) -> Result<bool, String> {
+    let tt = <crate::wire::CDemoStringTables as prost::Message>::decode(data)
+        .map_err(|e| format!("CDemoStringTables 解码失败：{e}"))?;
+    let mut changed = false;
+    for tab in &tt.tables {
+        if tab.table_name.as_deref() == Some("instancebaseline") {
+            for item in &tab.items {
+                let Some(s) = item.str.as_deref() else {
+                    continue;
+                };
+                let Ok(id) = s.parse::<i32>() else { continue };
+                if let Some(v) = &item.data {
+                    if !v.is_empty()
+                        && baselines.get(&id).map(|cur| cur.as_slice()) != Some(v.as_slice())
+                    {
+                        baselines.insert(id, v.clone());
+                        changed = true;
                     }
                 }
             }
         }
     }
+    Ok(changed)
+}
+
+/// Parse a `CDemoStringTables` into the `instancebaseline` map (empty string keys skipped).
+/// Lenient wrapper kept for external read-only callers; walk paths use
+/// `read_string_tables_checked` to surface malformed table errors.
+pub fn read_string_tables(data: &[u8], baselines: &mut HashMap<i32, Vec<u8>>) {
+    let _ = read_string_tables_checked(data, baselines);
+}
+
+/// Decode the `CSVCMsg_FlattenedSerializer` carried in a SendTables payload
+/// (`field 1` of the frame): `[varint msg_len][protobuf bytes]`.
+/// Checks varint success, non-negative/overflow-free length and slice bounds.
+pub(crate) fn decode_flattened_send_tables(
+    send: &[u8],
+) -> Result<Option<crate::wire::CsvcMsgFlattenedSerializer>, String> {
+    if send.is_empty() {
+        return Ok(None);
+    }
+    let mut k = 0usize;
+    let len_u64 = read_varint(send, &mut k).map_err(|e| format!("SendTables 长度头无效：{e}"))?;
+    let len = usize::try_from(len_u64).map_err(|_| "SendTables 长度溢出。".to_string())?;
+    let end = k
+        .checked_add(len)
+        .ok_or_else(|| "SendTables 长度溢出。".to_string())?;
+    let msg_bytes = send
+        .get(k..end)
+        .ok_or_else(|| "SendTables 切片越界。".to_string())?;
+    let msg: crate::wire::CsvcMsgFlattenedSerializer = prost::Message::decode(msg_bytes)
+        .map_err(|e| format!("FlattenedSerializer 解码失败：{e}"))?;
+    Ok(Some(msg))
 }
 
 /// Read-only full walk. Returns stats; errors are strings (first desync location).
 pub fn walk(data: &[u8]) -> Result<WalkStats, String> {
     let mut obs: Option<ObserveState> = None;
-    walk_inner(data, &mut obs, None, &mut |_| {})
+    let (stats, _, _) = walk_inner(data, &mut obs, None, &mut |_| {})?;
+    Ok(stats)
 }
 
 /// Inspect walk (stage 4): full read-only walk that also collects the
 /// per-player "own" inventory and names (Go `Inspect`).
 pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
     let mut obs = Some(ObserveState::new());
-    let stats = walk_inner(data, &mut obs, None, &mut |_| {})?;
+    let (stats, _, _) = walk_inner(data, &mut obs, None, &mut |_| {})?;
     Ok((stats, obs.unwrap_or_default()))
 }
 
@@ -80,8 +120,15 @@ pub fn inspect(data: &[u8]) -> Result<(WalkStats, ObserveState), String> {
 pub fn inspect_info(
     data: &[u8],
 ) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
-    let (stats, obs) = inspect(data)?;
-    finish_info(data, stats, obs)
+    let mut obs = Some(ObserveState::new());
+    let (stats, map, patch) = walk_inner(data, &mut obs, None, &mut |_| {})?;
+    Ok(finish_info(
+        data,
+        stats,
+        obs.unwrap_or_default(),
+        map,
+        patch,
+    ))
 }
 
 /// `inspect_info` plus the write read-back audit, all in one walk: the
@@ -100,18 +147,25 @@ pub(crate) fn inspect_progress(
     progress: &mut dyn FnMut(usize),
 ) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
     let mut obs = Some(ObserveState::new());
-    let stats = walk_inner(data, &mut obs, audit, progress)?;
+    let (stats, map, patch) = walk_inner(data, &mut obs, audit, progress)?;
     progress(data.len());
-    finish_info(data, stats, obs.unwrap_or_default())
+    Ok(finish_info(
+        data,
+        stats,
+        obs.unwrap_or_default(),
+        map,
+        patch,
+    ))
 }
 
 fn finish_info(
     data: &[u8],
     stats: WalkStats,
     obs: ObserveState,
-) -> Result<(crate::types::ReplayInfo, WalkStats, ObserveState), String> {
+    map: String,
+    patch: i32,
+) -> (crate::types::ReplayInfo, WalkStats, ObserveState) {
     let key = format!("{:x}", Sha256::digest(data));
-    let c = super::scan(data)?;
 
     let players: Vec<crate::types::Player> = obs
         .players()
@@ -125,16 +179,24 @@ fn finish_info(
         })
         .collect();
 
-    Ok((
+    (
         crate::types::ReplayInfo {
             key,
-            map: c.map,
-            patch: c.patch,
+            map,
+            patch,
             players,
         },
         stats,
         obs,
-    ))
+    )
+}
+
+/// Map/patch from the `CDemoFileHeader` carried in the first Header (cmd kind 1)
+/// frame, avoiding a second full decompression scan of the demo.
+fn read_header_map_patch(data: &[u8]) -> Result<(String, i32), String> {
+    let h = <crate::wire::CDemoFileHeader as prost::Message>::decode(data)
+        .map_err(|e| format!("CDemoFileHeader 解码失败：{e}"))?;
+    Ok((h.map_name.unwrap_or_default(), h.patch_version.unwrap_or(0)))
 }
 
 fn walk_inner(
@@ -142,12 +204,11 @@ fn walk_inner(
     obs: &mut Option<ObserveState>,
     audit: Option<&[crate::rewrite::apply::Assertion]>,
     progress: &mut dyn FnMut(usize),
-) -> Result<WalkStats, String> {
-    let frames = super::frame::read_frames(data)?;
-    let mut stats = WalkStats {
-        frames: frames.len(),
-        ..Default::default()
-    };
+) -> Result<(WalkStats, String, i32), String> {
+    // Validate fixed header + Info/Index offsets without a second full scan.
+    let hdr = parse_header(data)?;
+    let iter = raw_frames_iter(data)?.with_offset_validation(&hdr);
+    let mut stats = WalkStats::default();
 
     let mut server: Option<crate::wire::CsvcMsgServerInfo> = None;
     let mut send: Vec<u8> = Vec::new();
@@ -155,28 +216,27 @@ fn walk_inner(
     let mut baselines: HashMap<i32, Vec<u8>> = HashMap::new();
     let mut schema: Option<Schema> = None;
     let mut store = EntityStore::new();
-    let mut want_new = false; // Go: s.net == nil initially
+    let mut schema_dirty = false;
+    let mut baselines_dirty = false;
+    let mut map = String::new();
+    let mut patch = 0i32;
+    let mut saw_header = false;
+    let mut seen_info = false;
+    let mut seen_index = false;
     let mut digest = Sha256::new();
     let mut check_index = 0usize;
     let assertions = audit.unwrap_or(&[]);
 
     let mut new_parser = |server: &Option<crate::wire::CsvcMsgServerInfo>,
                           send: &[u8],
-                          classes: &Option<crate::wire::CDemoClassInfo>,
-                          _baselines: &HashMap<i32, Vec<u8>>|
+                          classes: &Option<crate::wire::CDemoClassInfo>|
      -> Result<Schema, String> {
         let mut s = Schema::new();
         if let Some(si) = server {
             s.on_server_info(si);
         }
-        if !send.is_empty() {
-            let mut k = 0usize;
-            if let Ok(len) = read_varint(send, &mut k) {
-                let msg_bytes = &send[k..k + len as usize];
-                let msg: crate::wire::CsvcMsgFlattenedSerializer =
-                    prost::Message::decode(msg_bytes).map_err(|e| e.to_string())?;
-                s.parse_flattened_serializer(&msg)?;
-            }
+        if let Some(msg) = decode_flattened_send_tables(send)? {
+            s.parse_flattened_serializer(&msg)?;
         }
         if let Some(ci) = classes {
             s.on_demo_class_info(ci);
@@ -184,83 +244,128 @@ fn walk_inner(
         Ok(s)
     };
 
-    for fr in &frames {
+    for item in iter {
+        let fr = item?;
         progress(fr.pos);
+        stats.frames = stats.frames.saturating_add(1);
+        if stats.frames == 1 && (fr.kind != FrameKind::Header || fr.pos != HEADER_LEN) {
+            return Err("无法识别文件头。".into());
+        }
         stats.end_tick = fr.tick;
+
+        if fr.kind == FrameKind::Info {
+            seen_info = true;
+        } else if fr.kind == FrameKind::Index {
+            seen_index = true;
+        }
+
         match fr.kind {
+            FrameKind::Header => {
+                if saw_header || fr.pos != HEADER_LEN {
+                    return Err("无法识别文件头。".into());
+                }
+                let body = fr.expand()?;
+                let (m, p) = read_header_map_patch(&body)?;
+                map = m;
+                patch = p;
+                saw_header = true;
+            }
             FrameKind::SendTables => {
-                if let Some(p) = get_pb(&fr.data, 1) {
-                    send = p.to_vec();
+                let body = fr.expand()?;
+                if let Some(p) = get_pb(&body, 1) {
+                    if send.as_slice() != p {
+                        send.clear();
+                        send.extend_from_slice(p);
+                        if schema.is_some() {
+                            schema_dirty = true;
+                        }
+                    }
                 }
             }
             FrameKind::ClassInfo => {
-                classes =
-                    <crate::wire::CDemoClassInfo as prost::Message>::decode(fr.data.as_slice())
-                        .ok();
+                let body = fr.expand()?;
+                let ci = <crate::wire::CDemoClassInfo as prost::Message>::decode(&body[..])
+                    .map_err(|e| format!("CDemoClassInfo 解码失败：{e}"))?;
+                classes = Some(ci);
+                if schema.is_some() {
+                    schema_dirty = true;
+                }
             }
             FrameKind::StringTables => {
-                read_string_tables(&fr.data, &mut baselines);
+                // CDemoStringTables frames (kind 6) and FullSnapshot field 1
+                // carry the authoritative `instancebaseline` table in protobuf.
+                // Ordinary CDemoPacket/Signon frames only carry field 3 (their
+                // packed svc_UpdateStringTable bit streams are left skipped).
+                let body = fr.expand()?;
+                if read_string_tables_checked(&body, &mut baselines)? {
+                    baselines_dirty = true;
+                }
             }
             FrameKind::FullSnapshot => {
-                if let Some(t) = get_pb(&fr.data, 1) {
-                    read_string_tables(t, &mut baselines);
+                let body = fr.expand()?;
+                if let Some(t) = get_pb(&body, 1) {
+                    if read_string_tables_checked(t, &mut baselines)? {
+                        baselines_dirty = true;
+                    }
                 }
                 stats.full_snapshots += 1;
+                if let Some(nested) = get_pb(&body, 2) {
+                    if let Some(stream) = get_pb(nested, 3) {
+                        walk_message_stream(
+                            stream,
+                            &mut server,
+                            &mut schema,
+                            &mut store,
+                            &mut baselines,
+                            &mut baselines_dirty,
+                            &classes,
+                            &send,
+                            &mut stats,
+                            &mut schema_dirty,
+                            &mut new_parser,
+                            obs,
+                            true,
+                            fr.tick,
+                            13,
+                            &mut digest,
+                            assertions,
+                            &mut check_index,
+                        )?;
+                    }
+                }
             }
-            _ => {}
-        }
-
-        if matches!(fr.kind, FrameKind::Packet | FrameKind::Signon) {
-            // message stream in field 3
-            if let Some(stream) = get_pb(&fr.data, 3) {
-                walk_message_stream(
-                    stream,
-                    &mut server,
-                    &mut schema,
-                    &mut store,
-                    &mut baselines,
-                    &mut classes,
-                    &send,
-                    &mut stats,
-                    &mut want_new,
-                    &mut new_parser,
-                    obs,
-                    false,
-                    fr.tick,
-                    (fr.cmd & 63) as i32,
-                    &mut digest,
-                    assertions,
-                    &mut check_index,
-                )?;
-            }
-        } else if fr.kind == FrameKind::FullSnapshot {
-            // full snapshot: field 2 is a nested packet body (with its own field 3 stream)
-            if let Some(nested) = get_pb(&fr.data, 2) {
-                if let Some(stream) = get_pb(nested, 3) {
+            FrameKind::Packet | FrameKind::Signon => {
+                let body = fr.expand()?;
+                if let Some(stream) = get_pb(&body, 3) {
                     walk_message_stream(
                         stream,
                         &mut server,
                         &mut schema,
                         &mut store,
                         &mut baselines,
-                        &mut classes,
+                        &mut baselines_dirty,
+                        &classes,
                         &send,
                         &mut stats,
-                        &mut want_new,
+                        &mut schema_dirty,
                         &mut new_parser,
                         obs,
-                        true,
+                        false,
                         fr.tick,
-                        13,
+                        i32::from(fr.cmd & 63),
                         &mut digest,
                         assertions,
                         &mut check_index,
                     )?;
                 }
             }
+            _ => {}
         }
     }
 
+    if !saw_header || !seen_info || (hdr.index_pos != 0 && !seen_index) {
+        return Err("回放不完整或实体长度表校验失败。".into());
+    }
     if check_index != assertions.len() {
         return Err(format!(
             "回读断言未全部消费 ({}/{})",
@@ -269,7 +374,7 @@ fn walk_inner(
         ));
     }
     stats.digest = digest.finalize().into();
-    Ok(stats)
+    Ok((stats, map, patch))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -279,10 +384,11 @@ fn walk_message_stream(
     schema: &mut Option<Schema>,
     store: &mut EntityStore,
     baselines: &mut HashMap<i32, Vec<u8>>,
-    classes: &mut Option<crate::wire::CDemoClassInfo>,
+    baselines_dirty: &mut bool,
+    classes: &Option<crate::wire::CDemoClassInfo>,
     send: &[u8],
     stats: &mut WalkStats,
-    want_new: &mut bool,
+    schema_dirty: &mut bool,
     new_parser: &mut NewParserFn<'_>,
     obs: &mut Option<ObserveState>,
     full_snapshot: bool,
@@ -305,40 +411,64 @@ fn walk_message_stream(
         if (size as i64) * 8 + after > (stream.len() as i64) * 8 {
             break;
         }
+        if mt != 40 && mt != 55 {
+            // Skip non-schema/entity messages without allocating a Vec buffer.
+            r.skip_bytes(size as usize).map_err(|e| e.to_string())?;
+            stats.packets += 1;
+            continue;
+        }
+        if mt == 40 && server.is_some() {
+            // Keep compatibility: only the first ServerInfo is used/decoded.
+            r.skip_bytes(size as usize).map_err(|e| e.to_string())?;
+            stats.packets += 1;
+            continue;
+        }
         let raw = r
             .read_bytes_owned(size as usize)
             .map_err(|e| e.to_string())?;
         stats.packets += 1;
         match mt {
             40 => {
-                if server.is_none() {
-                    *server =
-                        <crate::wire::CsvcMsgServerInfo as prost::Message>::decode(raw.as_slice())
-                            .ok();
+                let si = <crate::wire::CsvcMsgServerInfo as prost::Message>::decode(raw.as_slice())
+                    .map_err(|e| format!("CSVCMsg_ServerInfo 解码失败：{e}"))?;
+                *server = Some(si);
+                if schema.is_some() {
+                    *schema_dirty = true;
                 }
             }
             55 => {
                 stats.entity_packets += 1;
-                let m: CsvcMsgPacketEntities = match prost::Message::decode(raw.as_slice()) {
-                    Ok(m) => m,
-                    Err(e) => return Err(e.to_string()),
-                };
-                if *want_new || schema.is_none() {
-                    *schema = Some(new_parser(server, send, classes, baselines)?);
+                let m: CsvcMsgPacketEntities =
+                    prost::Message::decode(raw.as_slice()).map_err(|e| e.to_string())?;
+                if schema.is_none() || *schema_dirty {
+                    *schema = Some(new_parser(server, send, classes)?);
                     store.baselines = baselines.clone();
-                    *want_new = false;
+                    *schema_dirty = false;
+                    *baselines_dirty = false;
+                } else if *baselines_dirty {
+                    // Baseline string-table update: refresh entity baselines for
+                    // future entity creations without rebuilding the Schema or
+                    // repeating the clone on ordinary packets.
+                    store.baselines = baselines.clone();
+                    *baselines_dirty = false;
                 }
                 if let Some(sc) = schema.as_ref() {
                     let pvs = m.has_pvs_vis_bits_deprecated.unwrap_or(0) > 0;
+                    let collect_obs = obs.is_some();
                     let mut collected: Vec<(i32, bool, Vec<Vec<i32>>)> = Vec::new();
                     {
                         let mut hook = |i: i32, created: bool, paths: &[Vec<i32>]| {
-                            collected.push((i, created, paths.to_vec()));
+                            if collect_obs {
+                                collected.push((i, created, paths.to_vec()));
+                            }
                         };
-                        let (spans, end_ent_bits): (Vec<FieldSpan>, i64) =
-                            on_packet_entities_with_end(sc, store, &m, pvs, Some(&mut hook))?;
+                        let (spans, end_ent_bits): (Vec<FieldSpan>, i64) = if collect_obs {
+                            on_packet_entities_with_end(sc, store, &m, pvs, Some(&mut hook))?
+                        } else {
+                            on_packet_entities_with_end(sc, store, &m, pvs, None)?
+                        };
                         stats.spans += spans.len();
-                        stats.entities_seen += m.updated_entries.unwrap_or(0) as usize;
+                        stats.entities_seen += m.updated_entries.unwrap_or(0).max(0) as usize;
                         check_spans(&m, &spans)?;
                         let chk = crate::verify::layout::verify_layout(
                             &m,
@@ -355,6 +485,7 @@ fn walk_message_stream(
                         digest.update(&chk.digest_bytes);
                     }
                     if let Some(ob) = obs.as_mut() {
+                        // Same entity-packet ordinal as write_walk's ws.packets.
                         ob.packets = stats.entity_packets;
                         for (idx, created, paths) in &collected {
                             if let Some(e) = store.entities.get(idx) {
@@ -426,4 +557,63 @@ pub fn check_spans(m: &CsvcMsgPacketEntities, spans: &[FieldSpan]) -> Result<(),
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::protobuf::append_varint;
+
+    #[test]
+    fn send_tables_out_of_bounds_returns_err() {
+        // Declares 100 bytes of payload but provides only 2.
+        let mut send = Vec::new();
+        append_varint(&mut send, 100);
+        send.extend_from_slice(&[0x0a, 0x00]);
+        assert!(decode_flattened_send_tables(&send).is_err());
+
+        // Valid varint with valid empty FlattenedSerializer payload succeeds.
+        let mut ok_send = Vec::new();
+        append_varint(&mut ok_send, 0);
+        let msg = decode_flattened_send_tables(&ok_send).unwrap().unwrap();
+        assert!(msg.serializers.is_empty());
+
+        assert!(decode_flattened_send_tables(&[]).unwrap().is_none());
+        // Invalid varint header must be an error rather than silently skipped.
+        assert!(decode_flattened_send_tables(&[0x80]).is_err());
+    }
+
+    #[test]
+    fn walk_rejects_malformed_class_info_and_string_tables() {
+        // Build a tiny container with a valid Header frame and malformed ClassInfo frame.
+        let mut data = Vec::new();
+        data.extend_from_slice(b"PBDEMS2\0");
+        data.extend_from_slice(&0u32.to_le_bytes());
+        data.extend_from_slice(&0u32.to_le_bytes());
+        let hdr = crate::wire::CDemoFileHeader {
+            demo_file_stamp: "PBDEMS2".into(),
+            patch_version: Some(1),
+            map_name: Some("de_t".into()),
+        };
+        let hbytes = prost::Message::encode_to_vec(&hdr);
+        for (cmd, body) in [(1u8, hbytes.as_slice()), (5u8, &[0x0f, 0xff][..])] {
+            append_varint(&mut data, u64::from(cmd));
+            append_varint(&mut data, 0);
+            append_varint(&mut data, body.len() as u64);
+            data.extend_from_slice(body);
+        }
+        let info_pos = data.len();
+        append_varint(&mut data, 2); // Info frame cmd=2
+        append_varint(&mut data, 0);
+        append_varint(&mut data, 2);
+        data.extend_from_slice(&[0x0a, 0x00]);
+        data[8..12].copy_from_slice(&(info_pos as u32).to_le_bytes());
+
+        let err = walk(&data).unwrap_err();
+        assert!(err.contains("CDemoClassInfo"), "{err}");
+
+        // Malformed StringTables frame returns Err via checked walker.
+        let mut baselines = HashMap::new();
+        assert!(read_string_tables_checked(&[0x0f, 0xff], &mut baselines).is_err());
+    }
 }

@@ -25,12 +25,17 @@ fn parse_schema_from_local_demo() {
             if let Some(payload) = get_pb(&fr.data, 1) {
                 let mut k = 0usize;
                 if let Ok(len) = read_varint(payload, &mut k) {
-                    let msg_bytes = &payload[k..k + len as usize];
-                    let msg: replay_core::wire::CsvcMsgFlattenedSerializer =
-                        prost::Message::decode(msg_bytes).unwrap_or_default();
-                    match schema.parse_flattened_serializer(&msg) {
-                        Ok(()) => parsed_ok += 1,
-                        Err(e) => println!("parse error: {e}"),
+                    if let Ok(len) = usize::try_from(len) {
+                        if let Some(end) = k.checked_add(len) {
+                            if let Some(msg_bytes) = payload.get(k..end) {
+                                let msg: replay_core::wire::CsvcMsgFlattenedSerializer =
+                                    prost::Message::decode(msg_bytes).unwrap_or_default();
+                                match schema.parse_flattened_serializer(&msg) {
+                                    Ok(()) => parsed_ok += 1,
+                                    Err(e) => println!("parse error: {e}"),
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -1,10 +1,10 @@
 //! ReplaySession: owns the validated source bytes and a read-only summary.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{ReplayError, Result, Stage};
 use crate::limits;
-use crate::types::{Edit, Progress, ReplayInfo, Selection, SteamId};
+use crate::types::{Edit, Progress, ReplayInfo, Selection, SteamId, StickerPolicy};
 
 /// A candidate demo that passed in-process verification. Constructible only
 /// through the verified path (stage 5/6).
@@ -18,6 +18,32 @@ pub struct ReplaySession {
     source: Vec<u8>,
     info: ReplayInfo,
     shape: crate::verify::run::DemoShape,
+    /// Drop records from the inspect walk: (entity_packet_ordinal, entity_index).
+    drops: HashSet<(usize, i32)>,
+}
+
+/// Reject sticker slot ids outside 0..5, duplicate slots and >5 stickers so
+/// `decorate` never receives malformed sticker policies.
+fn validate_stickers(p: &StickerPolicy) -> Result<()> {
+    if let StickerPolicy::Replace(stickers) = p {
+        if stickers.len() > 5 || stickers.iter().any(|s| s.slot >= 5) {
+            return Err(ReplayError::new(
+                Stage::Loadout,
+                "印花槽位超出范围（最多 5 个，槽位编号 0–4）。",
+            ));
+        }
+        let mut seen = Vec::with_capacity(stickers.len());
+        for s in stickers {
+            if seen.contains(&s.slot) {
+                return Err(ReplayError::new(
+                    Stage::Loadout,
+                    "同一个印花槽位只能指定一张印花。",
+                ));
+            }
+            seen.push(s.slot);
+        }
+    }
+    Ok(())
 }
 
 // Scale the byte offset of each frame into this pass's portion of the job.
@@ -53,7 +79,7 @@ impl ReplaySession {
         if &source[..8] != b"PBDEMS2\0" {
             return Err(ReplayError::new(Stage::Input, "不是 CS2 回放文件"));
         }
-        let (info, stats, _obs) = crate::demo::walk::inspect_progress(
+        let (info, stats, obs) = crate::demo::walk::inspect_progress(
             &source,
             None,
             &mut pass(progress, "识别阵营、玩家与装备", source.len(), 0, 97),
@@ -74,6 +100,7 @@ impl ReplaySession {
             source,
             info,
             shape,
+            drops: obs.drops,
         })
     }
 
@@ -98,6 +125,7 @@ impl ReplaySession {
         // Map (team, item) -> Selection (Go `palette`).
         let mut palette: HashMap<(i32, i32), Selection> = HashMap::new();
         for e in edits {
+            validate_stickers(&e.selection.stickers)?;
             palette.insert((e.team as i32, e.item as i32), e.selection.clone());
         }
 
@@ -105,6 +133,7 @@ impl ReplaySession {
             &self.source,
             player.as_u64() as i64,
             palette,
+            &self.drops,
             &mut pass(progress, "按原主与阵营写入装备", self.source.len(), 0, 52),
         )
         .map_err(|e| ReplayError::new(Stage::Rewrite, e))?;
@@ -160,5 +189,29 @@ mod tests {
             }
         }
         assert_eq!(events, [52, 63, 75, 98]);
+    }
+
+    #[test]
+    fn sticker_policy_slot_validation() {
+        use crate::types::Sticker;
+        let st = |slot: u8| Sticker {
+            slot,
+            id: 1234,
+            wear: 0.1,
+            rotation: 0.0,
+        };
+        assert!(validate_stickers(&StickerPolicy::Keep).is_ok());
+        assert!(validate_stickers(&StickerPolicy::Replace(vec![st(0), st(4)])).is_ok());
+        assert!(validate_stickers(&StickerPolicy::Replace(vec![st(5)])).is_err());
+        assert!(validate_stickers(&StickerPolicy::Replace(vec![st(1), st(1)])).is_err());
+        assert!(validate_stickers(&StickerPolicy::Replace(vec![
+            st(0),
+            st(1),
+            st(2),
+            st(3),
+            st(4),
+            st(0),
+        ]))
+        .is_err());
     }
 }

@@ -122,7 +122,7 @@ fn protobuf_get_and_set_round_trip() {
 #[test]
 fn snappy_round_trip_and_limit() {
     let data = b"hello world hello world hello world";
-    let c = snappy::compress(data);
+    let c = snappy::compress(data).unwrap();
     assert_eq!(snappy::decompress(&c).unwrap(), data);
     // invalid input is an error, not a panic
     assert!(snappy::decompress(&[0xFF, 0xFF, 0xFF]).is_err());

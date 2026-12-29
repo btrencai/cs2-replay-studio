@@ -87,6 +87,9 @@ fn cmp_slice(a: &[i32], b: &[i32]) -> Ordering {
 pub fn write_step(w: &mut Writer, a: &[i32], b: &[i32]) {
     let n = a.len();
     let m = b.len();
+    if n == 0 || m == 0 {
+        return;
+    }
     let l = n.min(m) - 1;
     let d: i64 = b[l] as i64 - a[l] as i64;
     let same = a[..l] == b[..l];
