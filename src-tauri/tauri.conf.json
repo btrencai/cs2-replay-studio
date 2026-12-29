@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "CS2 Replay Studio",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "identifier": "local.replaystudio.desktop",
   "build": {
     "beforeBuildCommand": "bun run build",
