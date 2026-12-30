@@ -54,6 +54,14 @@ import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
 import { Updates } from "./updates";
 import { Welcome } from "./welcome";
+import {
+  parentDirOf,
+  pushRecentPath,
+  readLastImportDir,
+  readRecentPaths,
+  writeLastImportDir,
+  writeRecentPaths,
+} from "./demoDirs";
 import { previewMatch } from "./preview";
 import "./style.css";
 import "./panels.css";
@@ -318,9 +326,15 @@ function App() {
     try {
       const data = await invoke<Match | null>("import_match", {
         path,
+        initialDir: path ? null : readLastImportDir(),
         progress: track(),
       });
       if (seq !== openSeq.current || !data) return;
+      const sourcePath = data.path ?? path;
+      if (sourcePath) {
+        writeLastImportDir(parentDirOf(sourcePath));
+        writeRecentPaths(pushRecentPath(readRecentPaths(), sourcePath));
+      }
       if (!data.info.players.length) throw Error("这份回放没有可选择的玩家。");
       drafts.current.clear();
       history.current = [];

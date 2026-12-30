@@ -3,10 +3,13 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Crosshair,
   FileSearch,
+  FileText,
   FileUp,
   FolderCog,
+  FolderOpen,
   FolderOutput,
   FolderSearch,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Swords,
@@ -14,10 +17,18 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  baseNameOf,
   formatDirLabel,
+  formatFileSize,
+  formatRelativeTime,
+  parentDirOf,
   readCustomDirs,
+  readLastImportDir,
+  readRecentPaths,
   writeCustomDirs,
+  writeRecentPaths,
   type DemoDirStatus,
+  type DemoFileEntry,
   type PlatformKind,
 } from "./demoDirs";
 
@@ -26,14 +37,33 @@ const native = !!window.__TAURI_INTERNALS__;
 type PlatformMeta = {
   kind: PlatformKind;
   title: string;
+  shortTitle: string;
   tag: string;
   Icon: LucideIcon;
 };
 
 const PLATFORMS: PlatformMeta[] = [
-  { kind: "perfect", title: "完美平台 Demo", tag: "Wmpvp", Icon: Trophy },
-  { kind: "5e", title: "5E 平台 Demo", tag: "5EPlay", Icon: Swords },
-  { kind: "cs2", title: "CS2 官方回放", tag: "Steam 匹配", Icon: Crosshair },
+  {
+    kind: "perfect",
+    title: "完美平台 Demo",
+    shortTitle: "完美平台",
+    tag: "Wmpvp",
+    Icon: Trophy,
+  },
+  {
+    kind: "5e",
+    title: "5E 平台 Demo",
+    shortTitle: "5E 平台",
+    tag: "5EPlay",
+    Icon: Swords,
+  },
+  {
+    kind: "cs2",
+    title: "CS2 官方回放",
+    shortTitle: "CS2 官方",
+    tag: "Steam 匹配",
+    Icon: Crosshair,
+  },
 ];
 
 type Props = {
@@ -51,32 +81,88 @@ export function Welcome({
   onError,
   onNotify,
 }: Props) {
+  const [activeTab, setActiveTab] = useState<PlatformKind>("perfect");
   const [customDirs, setCustomDirs] =
     useState<Partial<Record<PlatformKind, string>>>(readCustomDirs);
   const [statuses, setStatuses] = useState<
     Partial<Record<PlatformKind, DemoDirStatus>>
   >({});
+  const [files, setFiles] = useState<
+    Partial<Record<PlatformKind, DemoFileEntry[]>>
+  >({});
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [recentPaths, setRecentPaths] = useState<string[]>(readRecentPaths);
   const [busy, setBusy] = useState(false);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+
+  const activeMeta =
+    PLATFORMS.find((p) => p.kind === activeTab) ?? PLATFORMS[0];
 
   useEffect(() => {
     if (!native) {
+      const samplePath =
+        "C:\\Users\\you\\AppData\\Roaming\\Wmpvp\\demo\\9221933720619191948_0.zip";
       setStatuses({
         perfect: {
           path: "C:\\Users\\you\\AppData\\Roaming\\Wmpvp\\demo",
-          exists: false,
+          exists: true,
           custom: false,
         },
         "5e": {
           path: "C:\\Users\\you\\AppData\\Roaming\\5E对战平台\\demo",
-          exists: false,
+          exists: true,
           custom: false,
         },
         cs2: {
-          path: "D:\\Steam\\steamapps\\common\\...\\csgo\\replays",
-          exists: false,
+          path: "D:\\Steam\\steamapps\\common\\Counter-Strike Global Offensive\\game\\csgo\\replays",
+          exists: true,
           custom: false,
         },
       });
+      const now = Date.now();
+      setFiles({
+        perfect: [
+          {
+            name: "9221933720619191948_0.zip",
+            path: samplePath,
+            size: 19.4 * 1048576,
+            modifiedMs: now - 42 * 60000,
+          },
+          {
+            name: "9208913834384608937_0.zip",
+            path: samplePath,
+            size: 17.1 * 1048576,
+            modifiedMs: now - 26 * 3600000,
+          },
+          {
+            name: "9201144772635512001_0.zip",
+            path: samplePath,
+            size: 21.3 * 1048576,
+            modifiedMs: now - 3 * 86400000,
+          },
+        ],
+        "5e": [
+          {
+            name: "g5e_88210412_128.dem.bz2",
+            path: "D:\\5EDemo\\g5e_88210412_128.dem.bz2",
+            size: 52.8 * 1048576,
+            modifiedMs: now - 5 * 3600000,
+          },
+        ],
+        cs2: [
+          {
+            name: "match730_00325891_0123456789.dem",
+            path: "D:\\Steam\\csgo\\replays\\match730.dem",
+            size: 184.2 * 1048576,
+            modifiedMs: now - 2 * 86400000,
+          },
+        ],
+      });
+      setRecentPaths([
+        samplePath,
+        "D:\\5EDemo\\g5e_88210412_128.dem.bz2",
+        "D:\\Steam\\csgo\\replays\\match730_00325891_0123456789.dem",
+      ]);
       return;
     }
     let cancelled = false;
@@ -98,6 +184,56 @@ export function Welcome({
     };
   }, [customDirs]);
 
+  useEffect(() => {
+    if (!native) {
+      setFilesLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFilesLoading(true);
+    invoke<DemoFileEntry[]>("list_recent_demos", {
+      kind: activeTab,
+      customDir: customDirs[activeTab] ?? null,
+      limit: 4,
+    })
+      .then((list) => {
+        if (!cancelled) {
+          setFiles((prev) => ({ ...prev, [activeTab]: list }));
+          setFilesLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFiles((prev) => ({ ...prev, [activeTab]: [] }));
+          setFilesLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, customDirs, refreshSeq]);
+
+  useEffect(() => {
+    if (!native) {
+      return;
+    }
+    let cancelled = false;
+    const paths = readRecentPaths();
+    if (!paths.length) {
+      return;
+    }
+    invoke<string[]>("existing_file_paths", { paths })
+      .then((existing) => {
+        if (cancelled) return;
+        if (existing.length !== paths.length) writeRecentPaths(existing);
+        setRecentPaths(existing);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   function saveCustom(kind: PlatformKind, dir: string | null) {
     const next = { ...customDirs };
     if (dir) next[kind] = dir;
@@ -107,7 +243,11 @@ export function Welcome({
   }
 
   async function choosePlatformDir(kind: PlatformKind, openAfter = false) {
-    const initial = statuses[kind]?.path ?? customDirs[kind] ?? null;
+    const initial =
+      (statuses[kind]?.exists ? statuses[kind]?.path : null) ??
+      readLastImportDir() ??
+      customDirs[kind] ??
+      null;
     const picked = await invoke<string | null>("pick_demo_dir", { initial });
     if (!picked) return;
     saveCustom(kind, picked);
@@ -145,8 +285,11 @@ export function Welcome({
 
   function pickFromPlatform(kind: PlatformKind) {
     void run(async () => {
+      const preferred =
+        (statuses[kind]?.exists ? statuses[kind]?.path : null) ??
+        readLastImportDir();
       const file = await invoke<string | null>("pick_demo_in_dir", {
-        dir: statuses[kind]?.path ?? null,
+        dir: preferred,
       });
       if (file) onOpenPath(file);
     });
@@ -160,6 +303,16 @@ export function Welcome({
     saveCustom(kind, null);
     onNotify("已恢复自动检测该平台目录");
   }
+
+  function clearRecent() {
+    writeRecentPaths([]);
+    setRecentPaths([]);
+    onNotify("已清除最近导入记录");
+  }
+
+  const activeStatus = statuses[activeTab];
+  const activeFiles = files[activeTab];
+  const activeCustom = !!customDirs[activeTab];
 
   return (
     <main className="welcome">
@@ -196,92 +349,161 @@ export function Welcome({
             </div>
           </div>
           <div className="welcome-platforms">
-            <h2>
-              <FolderSearch />
-              平台 Demo 目录
-            </h2>
-            <p className="platform-sub">
-              点击名称打开文件夹，或直接进入目录挑选回放。
-            </p>
-            <ul className="platform-list">
-              {PLATFORMS.map(({ kind, title, tag, Icon }) => {
-                const st = statuses[kind];
-                const isCustom = !!customDirs[kind];
-                const missing = st ? !st.exists : false;
-                return (
-                  <li className="platform-item" key={kind}>
+            <div className="platform-section-head">
+              <h2>
+                <FolderSearch />
+                平台 Demo 目录
+              </h2>
+              <button
+                type="button"
+                className="platform-refresh"
+                onClick={() => setRefreshSeq((n) => n + 1)}
+                title="重新扫描该平台目录下的回放文件"
+                aria-label="刷新平台目录回放列表"
+              >
+                <RefreshCw />
+              </button>
+            </div>
+            <div
+              className="platform-tabs"
+              role="tablist"
+              aria-label="平台 Demo 目录"
+            >
+              {PLATFORMS.map((p) => (
+                <button
+                  key={p.kind}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === p.kind}
+                  onClick={() => setActiveTab(p.kind)}
+                >
+                  {p.shortTitle}
+                </button>
+              ))}
+            </div>
+            <div className="platform-box">
+              <div className="platform-box-head">
+                <activeMeta.Icon className="platform-icon" />
+                <strong>{activeMeta.title}</strong>
+                {activeCustom ? (
+                  <>
+                    <em className="platform-tag">自定义</em>
                     <button
                       type="button"
-                      className="platform-main"
-                      onClick={() => openPlatform(kind)}
-                      disabled={busy}
-                      title={
-                        st?.path
-                          ? `在资源管理器中打开：${st.path}`
-                          : `打开${title}文件夹`
-                      }
+                      className="platform-reset"
+                      onClick={() => resetPlatform(activeTab)}
+                      title="清除自定义目录，恢复自动检测"
+                      aria-label={`恢复${activeMeta.title}自动检测目录`}
                     >
-                      <Icon className="platform-icon" />
-                      <span className="platform-text">
-                        <span className="platform-title">
-                          {title}
-                          {isCustom ? (
-                            <em className="platform-tag">自定义</em>
-                          ) : (
-                            <small>{tag}</small>
-                          )}
-                        </span>
-                        <span
-                          className={
-                            "platform-path" + (missing ? " is-missing" : "")
-                          }
-                        >
-                          {!st
-                            ? "正在检测目录…"
-                            : missing
-                              ? isCustom
-                                ? "目录不存在，点击重新指定"
-                                : "未找到默认目录，点击指定"
-                              : formatDirLabel(st.path ?? "")}
-                        </span>
-                      </span>
+                      <RotateCcw />
                     </button>
-                    <div className="platform-actions">
+                  </>
+                ) : (
+                  <small className="platform-tag-muted">{activeMeta.tag}</small>
+                )}
+              </div>
+              <p
+                className="platform-box-path"
+                title={activeStatus?.path ?? undefined}
+              >
+                {!activeStatus
+                  ? "正在检测目录…"
+                  : activeStatus.exists && activeStatus.path
+                    ? formatDirLabel(activeStatus.path)
+                    : activeStatus.custom
+                      ? "自定义目录不存在，请重新指定"
+                      : "未找到默认目录，可点下方「指定目录」"}
+              </p>
+              <div className="platform-actions-row">
+                <button
+                  type="button"
+                  className="platform-btn accent"
+                  onClick={() => openPlatform(activeTab)}
+                  disabled={busy}
+                >
+                  <FolderOpen />
+                  打开目录
+                </button>
+                <button
+                  type="button"
+                  className="platform-btn"
+                  onClick={() => pickFromPlatform(activeTab)}
+                  disabled={busy}
+                >
+                  <FileSearch />
+                  选回放
+                </button>
+                <button
+                  type="button"
+                  className="platform-btn"
+                  onClick={() => editPlatform(activeTab)}
+                  disabled={busy}
+                >
+                  <FolderCog />
+                  指定目录
+                </button>
+              </div>
+              {activeFiles?.length ? (
+                <ul className="demo-file-list">
+                  {activeFiles.map((f) => (
+                    <li key={f.path}>
                       <button
                         type="button"
-                        onClick={() => pickFromPlatform(kind)}
+                        className="demo-file-row"
+                        onClick={() => onOpenPath(f.path)}
                         disabled={busy}
-                        aria-label={`从${title}目录选择回放导入`}
-                        title="在此目录中选择回放直接导入"
+                        title={`点击直接导入：${f.path}`}
                       >
-                        <FileSearch />
+                        <FileText />
+                        <span className="demo-file-name">{f.name}</span>
+                        <small className="demo-file-meta">
+                          {formatRelativeTime(f.modifiedMs)} ·{" "}
+                          {formatFileSize(f.size)}
+                        </small>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => editPlatform(kind)}
-                        disabled={busy}
-                        aria-label={`指定${title}文件夹位置`}
-                        title="手动指定该平台的 Demo 文件夹"
-                      >
-                        <FolderCog />
-                      </button>
-                      {isCustom && (
-                        <button
-                          type="button"
-                          onClick={() => resetPlatform(kind)}
-                          aria-label={`恢复${title}自动检测目录`}
-                          title="清除自定义目录，恢复自动检测"
-                        >
-                          <RotateCcw />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="demo-file-empty">
+                  {filesLoading && !activeFiles
+                    ? "正在扫描目录中的回放…"
+                    : activeStatus && !activeStatus.exists
+                      ? "目录尚不存在，下载回放或指定目录后会在这里列出。"
+                      : "该目录下暂无 .dem / .zip / .bz2 回放文件。"}
+                </p>
+              )}
+            </div>
           </div>
         </div>
+        {recentPaths.length > 0 && (
+          <div className="welcome-recent">
+            <div className="welcome-recent-head">
+              <span className="recent-title">最近导入</span>
+              <button
+                type="button"
+                className="recent-clear"
+                onClick={clearRecent}
+              >
+                清除记录
+              </button>
+            </div>
+            <div className="welcome-recent-grid">
+              {recentPaths.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="recent-item"
+                  onClick={() => onOpenPath(p)}
+                  title={p}
+                >
+                  <strong>{baseNameOf(p)}</strong>
+                  <small>{formatDirLabel(parentDirOf(p))}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <p className="hint welcome-foot">
           <ShieldCheck />
           本地处理，导出到 replays 文件夹，原文件保持不变。

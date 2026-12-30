@@ -174,18 +174,23 @@ async fn import_match(
     progress: Channel<Value>,
     match_state: State<'_, Backend>,
     path: Option<String>,
+    initial_dir: Option<String>,
 ) -> Result<Option<Value>> {
     let backend = match_state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let p = match path {
             Some(p) => PathBuf::from(p),
-            None => match rfd::FileDialog::new()
-                .add_filter("CS2 回放", &["dem", "zip", "bz2"])
-                .pick_file()
-            {
-                Some(p) => p,
-                None => return Ok(None),
-            },
+            None => {
+                let mut dialog =
+                    rfd::FileDialog::new().add_filter("CS2 回放", &["dem", "zip", "bz2"]);
+                if let Some(dir) = initial_dir.as_deref().map(PathBuf::from).filter(|d| d.is_dir()) {
+                    dialog = dialog.set_directory(dir);
+                }
+                match dialog.pick_file() {
+                    Some(p) => p,
+                    None => return Ok(None),
+                }
+            }
         };
         let filename = p
             .file_name()
@@ -199,7 +204,8 @@ async fn import_match(
         let session = Session::open(input, filename, |p| {
             report(p.label, 21 + (u16::from(p.percent) * 78 / 100) as u8);
         })?;
-        let response = json!({"file":session.file,"info":session.info});
+        let response =
+            json!({"file":session.file,"path":p.to_string_lossy().into_owned(),"info":session.info});
         *guard = Some(session);
         report("载入完成", 100);
         Ok(Some(response))
@@ -304,6 +310,8 @@ fn main() {
             dirs::open_demo_dir,
             dirs::pick_demo_dir,
             dirs::pick_demo_in_dir,
+            dirs::list_recent_demos,
+            dirs::existing_file_paths,
             update::check_app_update,
             update::install_app_update,
             sticker_catalog,

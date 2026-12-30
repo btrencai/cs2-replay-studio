@@ -1,6 +1,20 @@
 use crate::{inventory, open_target, Result};
+use serde::Serialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RecentFile {
+    pub name: String,
+    pub path: String,
+    pub size: u64,
+    pub modified_ms: u64,
+}
 
 fn trimmed_custom(custom: Option<String>) -> Option<PathBuf> {
     custom
@@ -119,10 +133,71 @@ pub(crate) async fn pick_demo_in_dir(dir: Option<String>) -> Result<Option<Strin
     .map_err(|e| e.to_string())?
 }
 
+fn is_replay_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".dem") || lower.ends_with(".zip") || lower.ends_with(".bz2")
+}
+
+fn scan_recent_files(dir: &Path, limit: usize) -> Vec<RecentFile> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !is_replay_file_name(&name) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let modified_ms = meta
+            .modified()
+            .ok()
+            .and_then(|t: SystemTime| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        out.push(RecentFile {
+            name,
+            path: entry.path().to_string_lossy().into_owned(),
+            size: meta.len(),
+            modified_ms,
+        });
+    }
+    out.sort_by_key(|a| std::cmp::Reverse(a.modified_ms));
+    out.truncate(limit.min(8));
+    out
+}
+
+#[tauri::command]
+pub(crate) fn list_recent_demos(
+    kind: String,
+    custom_dir: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<RecentFile>> {
+    let (path, _) = resolve_dir(&kind, custom_dir)?;
+    Ok(match path {
+        Some(dir) if dir.is_dir() => scan_recent_files(&dir, limit.unwrap_or(4)),
+        _ => Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub(crate) fn existing_file_paths(paths: Vec<String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .take(32)
+        .filter(|p| PathBuf::from(p).is_file())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::time::Duration;
 
     #[test]
     fn candidate_dirs_cover_platform_defaults() {
@@ -172,5 +247,45 @@ mod tests {
         let all_missing = vec![base.join("nope-1"), base.join("nope-2")];
         assert_eq!(first_existing_dir(&all_missing), None);
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn scan_recent_files_filters_and_sorts_by_modified_time() {
+        let base = std::env::temp_dir().join(format!("cs2rs-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let older = base.join("older.zip");
+        let newer = base.join("newer.dem");
+        let skipped = base.join("notes.txt");
+        fs::write(&older, b"11111").unwrap();
+        fs::write(&newer, b"222").unwrap();
+        fs::write(&skipped, b"x").unwrap();
+        fs::create_dir_all(base.join("folder.dem")).unwrap();
+
+        let now = SystemTime::now();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&older)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(now - Duration::from_secs(600)))
+            .unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&newer)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(now - Duration::from_secs(10)))
+            .unwrap();
+
+        let all = scan_recent_files(&base, 4);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].name, "newer.dem");
+        assert_eq!(all[0].size, 3);
+        assert_eq!(all[1].name, "older.zip");
+
+        let limited = scan_recent_files(&base, 1);
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].name, "newer.dem");
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -65,6 +65,7 @@ export type Player = {
 };
 export type Match = {
   file: string;
+  path?: string;
   info: { map: string; patch: number; key: string; players: Player[] };
 };
 export type Kind = "kit" | "ice" | "red" | "keep" | "major";
