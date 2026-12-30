@@ -168,6 +168,8 @@ cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.
 
 ## 自动构建与发布（极简主干 + Tag 触发）
 
+Agent 协作与版本管理统一规则见根目录 [`AGENTS.md`](AGENTS.md)。
+
 仓库采用极简主干开发与语义化 Tag 自动发版，不设 `develop` / `release` 分支，也不用机器人 Release PR：
 
 - **分支策略**：日常小修小补直接提交到 `main`（保持 `main` 可编译、可运行）；较大功能或重构从 `main` 拉临时分支（如 `feat/ui-refresh`、`fix/memory-leak`），合并回 `main` 后删除。
