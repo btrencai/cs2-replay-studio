@@ -2,6 +2,9 @@ name: CI
 
 # Pure validation workflow: never tags, publishes releases, or pushes to main.
 on:
+  push:
+    branches:
+      - main
   pull_request:
     branches:
       - main

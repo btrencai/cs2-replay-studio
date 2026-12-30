@@ -6,7 +6,7 @@
 在回放里给武器、刀具、手套和印花换一套皮肤，导出一份新的 DEM。</p>
 
 <p align="center">
-  <a href="https://github.com/btrencai/cs2-replay-studio/releases"><img src="https://img.shields.io/github/v/release/btrencai/cs2-replay-studio?label=version&color=0f6ce8" alt="Latest release"></a>
+  <a href="https://github.com/btrencai/cs2-replay-studio/releases"><img src="https://img.shields.io/github/v/release/btrencai/cs2-replay-studio?include_prereleases&label=version&color=0f6ce8" alt="Latest release"></a>
   <a href="https://github.com/btrencai/cs2-replay-studio/stargazers"><img src="https://img.shields.io/github/stars/btrencai/cs2-replay-studio?style=flat&label=stars&color=0f6ce8" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0f6ce8" alt="Windows x64">
   <img src="https://img.shields.io/badge/Tauri-2-0f6ce8" alt="Tauri 2">
@@ -34,10 +34,10 @@
 
 |                    | Windows x64                                                                                                                   |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| **安装版（推荐）** | [CS2ReplayStudio-Setup.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio-Setup.exe) |
+| **安装版（推荐）** | [Releases 页面下载 CS2ReplayStudio-Setup.exe](https://github.com/btrencai/cs2-replay-studio/releases) |
 
 NSIS 安装程序，默认安装到当前用户目录（无需管理员权限），自动创建开始菜单与桌面快捷方式。需要 Windows 10 1809 及以上和 WebView2（缺失时安装器会引导安装）。<br>
-[v1.2.0 更新说明](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.2.0) · [全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
+当前处于 `0.1.0` 初期非正式版（Pre-release）阶段 · [全部版本](https://github.com/btrencai/cs2-replay-studio/releases) · [从源码构建](#从源码构建)
 
 </div>
 
@@ -53,7 +53,7 @@ NSIS 安装程序，默认安装到当前用户目录（无需管理员权限）
   </tr>
 </table>
 
-## 1.2.0 有哪些变化
+## 安装版与功能亮点
 
 - **NSIS 安装版与独立数据目录。** 默认当前用户安装、无需管理员权限；配置、草稿和导出回放存放在 `%LOCALAPPDATA%\CS2 Replay Studio` 下的 `profiles` 与 `replays`，覆盖升级或重装不会丢配置。
 - **应用内直接下载安装更新。** 点击左下角版本号检查正式版后，可直接在弹窗里下载官方安装包（显示进度），自动按 Release 的 `SHA256SUMS.txt` 校验哈希，再启动安装程序并退出当前程序完成覆盖升级；也可选择只打开发布页。
@@ -166,22 +166,30 @@ cargo clippy --workspace --all-targets --locked --manifest-path src-tauri/Cargo.
 
 发行版通过 Tauri IPC 调用 Rust，本地使用无需起 HTTP 服务或配置数据库。开发时 Vite 仅监听回环地址。Git 仅跟踪源码、清单、锁文件和构建资料，排除回放、配置库、打包产物、游戏资源包和本机工具链。所用 demoinfocs 派生代码的许可见 [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) 和 [第三方许可](assets/licenses.txt)。
 
-## 自动构建与发布（Release PR 模式）
+## 自动构建与发布（极简主干 + Tag 触发）
 
-仓库按行业常见的 **Release PR 模式** 管理版本与发布，分为两个互不干杂的工作流：
+仓库采用极简主干开发与语义化 Tag 自动发版，不设 `develop` / `release` 分支，也不用机器人 Release PR：
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：纯检查工作流。对 PR 和手动触发运行 `tsc`、前端测试、`cargo fmt --check`、`clippy -D warnings` 与 Rust 测试，**绝不打标签或发布 Release**。
-- [`.github/workflows/release.yml`](.github/workflows/release.yml)：发版编排，规则如下：
-  1. **平时推送代码到 `main` 不会直接发版。** 机器人读取上一次正式版标签以来的提交，按 **Conventional Commits** 自动计算下一个版本号：
-     - `feat:` → `minor`（如 `1.2.1 → 1.3.0`）
-     - `fix:` / `perf:` → `patch`（如 `1.2.1 → 1.2.2`）
-     - `feat!:` 或正文包含 `BREAKING CHANGE` → `major`
-     - `docs:` / `chore:` / `ci:` / `refactor:` / `test:` → **不触发新版本**（也不会为了文档改动刷版本号）
-  2. 有上述可发布提交时，机器人自动在分支 `autorelease/main` 上同步四处版本文件（`package.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock`）并更新 `CHANGELOG.md`，**创建或更新同一个 Release PR**（标题如 `chore(release): v1.3.0`）。后续再推新功能/修复，会自动并入并刷新这个 PR。
-  3. **当你决定发版时，合并这个 Release PR 即可。** 合并后 `main` 上的版本号高于当前最新标签，发布任务在同一个合并提交上只构建一次 NSIS 安装包，跑完全部测试、`fmt`、`clippy` 与回读测试且全部通过后，才创建 `vX.Y.Z` 标签并发布**正式版 GitHub Release**（Latest），上传 `CS2ReplayStudio-Setup.exe` 与 `SHA256SUMS.txt`；任一测试失败则不发布、不打标签。
-  4. 也可在 GitHub **Actions → Release → Run workflow** 手动触发一次 Release PR 更新（可选 `auto`/`patch`/`minor`/`major` 覆盖递增方式）。
+- **分支策略**：日常小修小补直接提交到 `main`（保持 `main` 可编译、可运行）；较大功能或重构从 `main` 拉临时分支（如 `feat/ui-refresh`、`fix/memory-leak`），合并回 `main` 后删除。
+- **提交规范**：采用 Conventional Commits（`feat:`、`fix:`、`perf:`、`refactor:`、`docs:`、`chore:`、`test:`、`ci:`），方便自动生成更新日志。
+- **版本号规则**：遵循 SemVer（`v主版本.次版本.修订号`）。只修 Bug 递增 Patch（如 `0.1.0 → 0.1.1`），加新功能且兼容递增 Minor（`0.1.1 → 0.2.0`），不兼容改动递增 Major（`→ 1.0.0`）；测试版可加后缀（如 `v0.2.0-beta.1`）。
+- **CI 检查（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：推送 `main`、PR 或手动触发时运行 `tsc`、前端测试、`cargo fmt --check`、`clippy -D warnings` 与 Rust 测试，**绝不打标签或发布 Release**。
+- **Tag 发版（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：只有推送 `v*` 开头的 Tag 才会触发。工作流在该 Tag 对应的提交上先把版本号（去掉 `v` 及后缀的 `X.Y.Z`）自动注入 `package.json`、`tauri.conf.json`、`Cargo.toml` 与 `Cargo.lock`，再执行完整测试、`fmt`、`clippy` 并构建 NSIS 安装包；全部通过后才创建 GitHub Release，上传 `CS2ReplayStudio-Setup.exe` 和 `SHA256SUMS.txt`，并用 `generate_release_notes` 自动生成更新记录（分组规则见 [`.github/release.yml`](.github/release.yml)，按 PR 标签归类到 `Features` / `Bug Fixes` 等）。Tag 名含 `-`（如 `-beta.1`、`-rc.1`）时自动标记为 **Pre-release** 且不设为 Latest；只有正式版才会被应用内「检查更新」推送给用户。
 
-所有正式版都会出现在应用内「检查更新」中。本地开发不需要手动修改版本文件或手动打标签。
+日常发版只需 3 步（Tag 建议打在已推送到 `origin/main` 的最新提交上）：
+
+```bash
+# 1. 确保代码已提交并推送到 main
+git push origin main
+
+# 2. 打一个新版本标签（测试版如 v0.2.0-beta.1）
+git tag v0.1.1
+
+# 3. 推送标签，自动触发 GitHub Actions 构建并发布
+git push origin v0.1.1
+```
+
+注意：应用内自更新比较的是 `Cargo.toml` 编译版本与正式版 Tag，发测试版时用户手动从 Pre-release 页面下载安装即可。已推送的 Tag 视为不可变，出错请发新的修订版本号。
 
 ## License
 

@@ -1,98 +1,47 @@
-name: Release
+name: Build and Release
 
-# Plan B (Release PR model):
-#   - Normal push to main: maintain a single Release PR (version + CHANGELOG),
-#     never publish directly. Conventional Commits decide patch/minor/major.
-#   - Merge the Release PR (or manually push a higher version): version on main
-#     exceeds the latest tag, so this workflow tests/builds once on that commit
-#     and publishes a stable GitHub Release + tag from main push events.
 on:
   push:
-    branches:
-      - main
-  workflow_dispatch:
-    inputs:
-      bump:
-        description: "更新 Release PR 时的递增方式（默认按提交信息自动推导）"
-        required: false
-        default: "auto"
-        type: choice
-        options:
-          - auto
-          - patch
-          - minor
-          - major
+    tags:
+      - 'v*'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
-  group: release-main
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  plan:
-    name: Plan release / maintain Release PR
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-    outputs:
-      mode: ${{ steps.plan.outputs.mode }}
-      version: ${{ steps.plan.outputs.version }}
-      tag: ${{ steps.plan.outputs.tag }}
-    steps:
-      - name: Checkout main
-        uses: actions/checkout@v7
-        with:
-          ref: main
-          fetch-depth: 0
-
-      - name: Compute plan / update Release PR
-        id: plan
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          ./scripts/release/plan-release.ps1 -Bump "${{ inputs.bump || 'auto' }}"
-          if ($LASTEXITCODE -ne 0) { throw "Release plan failed" }
-
-  release:
-    name: Test, build NSIS and publish stable Release
-    needs: plan
-    if: ${{ needs.plan.outputs.mode == 'release' }}
+  build-and-release:
+    name: Test, build NSIS and publish GitHub Release
     runs-on: windows-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: release-builds
-      cancel-in-progress: false
     steps:
-      - name: Checkout release commit
+      - name: Checkout code
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - name: Guard version and unused tag
+      - name: Sync build version from Git tag
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $tag = "${{ needs.plan.outputs.tag }}"
-          $version = "${{ needs.plan.outputs.version }}"
-          if ((git rev-parse HEAD).Trim() -ne "${{ github.sha }}") { throw "Checked out commit does not match event sha" }
-          $existing = git ls-remote --tags origin "refs/tags/$tag"
-          if (-not [string]::IsNullOrWhiteSpace(($existing -join ''))) { throw "Tag $tag already exists on remote; refusing to overwrite a published version" }
-          $pkgV = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $tauriV = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-          $cargoV = ([regex]::Match((Get-Content src-tauri/Cargo.toml -Raw), '(?m)^version = "([^"]+)"')).Groups[1].Value
-          $lockV = ([regex]::Match((Get-Content src-tauri/Cargo.lock -Raw), '(?m)name = "replay-studio"\r?\nversion = "([^"]+)"')).Groups[1].Value
-          if ($pkgV -ne $version -or $tauriV -ne $version -or $cargoV -ne $version -or $lockV -ne $version) {
-            throw "Version files out of sync: pkg=$pkgV tauri=$tauriV cargo=$cargoV lock=$lockV expected=$version"
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Invalid release tag format: $tag" }
+          $version = ($tag.Substring(1) -split '-')[0]
+
+          function Set-VersionInFile([string]$Path, [string]$Pattern, [string]$Replacement) {
+              $text = Get-Content -LiteralPath $Path -Raw
+              if ([regex]::Matches($text, $Pattern).Count -eq 0) { throw "Version pattern not found in $Path" }
+              $replaced = [System.Text.RegularExpressions.Regex]::new($Pattern).Replace($text, $Replacement, 1)
+              [System.IO.File]::WriteAllText((Resolve-Path -LiteralPath $Path).Path, $replaced, [System.Text.UTF8Encoding]::new($false))
           }
-          Write-Output "Verified unused tag $tag with all four versions at $version"
+
+          Set-VersionInFile 'package.json' '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
+          Set-VersionInFile 'src-tauri/tauri.conf.json' '("version"\s*:\s*")[^"]+(")' "`${1}$version`${2}"
+          Set-VersionInFile 'src-tauri/Cargo.toml' '(?m)^version = "[^"]+"' "version = `"$version`""
+          Set-VersionInFile 'src-tauri/Cargo.lock' '(?m)(name = "replay-studio"\r?\nversion = ")[^"]+(")' "`${1}$version`${2}"
+          Write-Output "Synced build version $version from tag $tag"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
@@ -120,13 +69,14 @@ jobs:
       - name: Install dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           bun install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { throw "bun install failed" }
 
       - name: Check and test
-        env:
-          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = "Stop"
           bun run check
@@ -157,33 +107,35 @@ jobs:
       - name: Run Rust release tests
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           cargo test --release --locked --workspace --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw "Rust tests failed" }
 
       - name: Add checksum
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "CS2ReplayStudio-Setup.exe").Hash.ToLower()
           [System.IO.File]::WriteAllText((Join-Path $PWD "SHA256SUMS.txt"), "$hash  CS2ReplayStudio-Setup.exe`n", [System.Text.UTF8Encoding]::new($false))
 
-      - name: Publish tag and stable Release from main push token context
+      - name: Create Release and Upload Assets
         uses: softprops/action-gh-release@v3.1.1
         with:
-          tag_name: ${{ needs.plan.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
-          name: "CS2 Replay Studio ${{ needs.plan.outputs.tag }}"
+          name: "CS2 Replay Studio ${{ github.ref_name }}"
           body: |
             Windows x64 安装版。下载并运行 `CS2ReplayStudio-Setup.exe`（默认当前用户安装，无需管理员权限，需要 WebView2）。
 
             ### 应用与更新
-            - 点击左下角版本号可检查最新正式版，在应用内下载安装包、校验 SHA-256 并启动覆盖升级。
+            - 正式版支持点击左下角版本号检查更新，在应用内下载安装包、校验 SHA-256 并启动覆盖升级（Pre-release 不会推送给正式版用户）。
             - 安装版的配置与草稿保存在用户数据目录，覆盖升级不丢失。
 
-            完整变更记录见仓库 `CHANGELOG.md` 与下方自动生成的提交记录。
+            完整变更记录见下方自动生成的提交记录与仓库 `CHANGELOG.md`。
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
           files: |
             CS2ReplayStudio-Setup.exe
             SHA256SUMS.txt
           fail_on_unmatched_files: true
-          generate_release_notes: true
-          prerelease: false
-          make_latest: true

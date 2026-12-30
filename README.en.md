@@ -6,7 +6,7 @@
 Reskin the weapons, knives, gloves and stickers in a replay, then export a new DEM.</p>
 
 <p align="center">
-  <a href="https://github.com/btrencai/cs2-replay-studio/releases"><img src="https://img.shields.io/github/v/release/btrencai/cs2-replay-studio?label=version&color=0f6ce8" alt="Latest release"></a>
+  <a href="https://github.com/btrencai/cs2-replay-studio/releases"><img src="https://img.shields.io/github/v/release/btrencai/cs2-replay-studio?include_prereleases&label=version&color=0f6ce8" alt="Latest release"></a>
   <a href="https://github.com/btrencai/cs2-replay-studio/stargazers"><img src="https://img.shields.io/github/stars/btrencai/cs2-replay-studio?style=flat&label=stars&color=0f6ce8" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/Windows-x64-0f6ce8" alt="Windows x64">
   <img src="https://img.shields.io/badge/Tauri-2-0f6ce8" alt="Tauri 2">
@@ -34,10 +34,10 @@ Reskin the weapons, knives, gloves and stickers in a replay, then export a new D
 
 |                             | Windows x64                                                                                                                   |
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| **Installer (recommended)** | [CS2ReplayStudio-Setup.exe](https://github.com/btrencai/cs2-replay-studio/releases/latest/download/CS2ReplayStudio-Setup.exe) |
+| **Installer (recommended)** | [Download CS2ReplayStudio-Setup.exe from Releases](https://github.com/btrencai/cs2-replay-studio/releases) |
 
 NSIS installer, installs for the current user by default (no administrator rights needed) and creates Start Menu / desktop shortcuts. Needs Windows 10 1809 or later and WebView2 (the installer offers to download it if missing).<br>
-[v1.2.0 release notes](https://github.com/btrencai/cs2-replay-studio/releases/tag/v1.2.0) · [All releases](https://github.com/btrencai/cs2-replay-studio/releases) · [Build from source](#building-from-source)
+Currently at initial `0.1.0` pre-release stage · [All releases](https://github.com/btrencai/cs2-replay-studio/releases) · [Build from source](#building-from-source)
 
 </div>
 
@@ -53,7 +53,7 @@ NSIS installer, installs for the current user by default (no administrator right
   </tr>
 </table>
 
-## What's new in 1.2.0
+## Installation & highlights
 
 - **NSIS installer and per-user data folder.** Current-user install without admin rights. Configs, drafts and exported replays live under `%LOCALAPPDATA%\CS2 Replay Studio` (`profiles` and `replays`), surviving upgrades and reinstalls.
 - **In-app installer updates.** Click the version badge to check for stable releases, then download the official NSIS installer right inside the app with live progress. It verifies the release's `SHA256SUMS.txt` hash, starts the installer and quits so files can be replaced; you can still open the release page manually.
@@ -160,22 +160,30 @@ The protocol bindings come from `src-tauri/crates/replay-core/proto/replay.proto
 
 The release build talks to Rust through Tauri IPC — no HTTP server or database for local use. In dev, Vite listens only on loopback. Git tracks only source, manifests, lockfiles and build material; replays, profiles, build outputs, game resources and local toolchains are excluded. The demoinfocs-derived code's license is in [LICENSE-demoinfocs.md](LICENSE-demoinfocs.md) and [third-party notices](assets/licenses.txt).
 
-## CI and releases (Release PR model)
+## CI and releases (minimal trunk + tag-triggered)
 
-Releases use the standard **Release PR model** split into two clean workflows:
+Releases use lightweight trunk-based development and SemVer Git tags — no `develop`/`release` branches and no bot Release PRs:
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml): pure validation on pull requests and manual runs (`tsc`, frontend tests, `cargo fmt --check`, `clippy -D warnings`, Rust tests). Never tags or publishes.
-- [`.github/workflows/release.yml`](.github/workflows/release.yml): release orchestration:
-  1. **Pushing to `main` never publishes directly.** The planner inspects commits since the last stable tag using **Conventional Commits**:
-     - `feat:` → `minor` (e.g. `1.2.1 → 1.3.0`)
-     - `fix:` / `perf:` → `patch` (e.g. `1.2.1 → 1.2.2`)
-     - `feat!:` or `BREAKING CHANGE` → `major`
-     - `docs:` / `chore:` / `ci:` / `refactor:` / `test:` → no version bump
-  2. When releasable commits exist, the bot updates all four version files (`package.json`, `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`) and `CHANGELOG.md` on the `autorelease/main` branch and opens or refreshes **one Release PR** (`chore(release): vX.Y.Z`). New commits pushed later fold into that same PR.
-  3. **Merge the Release PR to release.** The release job runs once on that merge commit on `main`: full tests, fmt, clippy and one NSIS installer build. Only after everything passes does it create the `vX.Y.Z` tag and publish a **stable Release (Latest)** with `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt`.
-  4. You can also run **Actions → Release → Run workflow** manually to refresh the Release PR (with an optional `auto`/`patch`/`minor`/`major` bump override).
+- **Branches**: small fixes and single-developer iteration go straight to `main` (kept buildable and runnable). Larger features or refactors use a short-lived branch (e.g. `feat/ui-refresh`, `fix/memory-leak`) merged back into `main` and deleted afterwards.
+- **Commits**: Conventional Commits (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `chore:`, `test:`, `ci:`) feed generated release notes.
+- **Versioning**: SemVer tags `vMAJOR.MINOR.PATCH` (`v0.1.1` for bug fixes, `v0.2.0` for backwards-compatible features, `v1.0.0` for breaking changes). Suffix pre-release tags as needed (e.g. `v0.2.0-beta.1`).
+- **CI checks ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))**: runs `tsc`, frontend tests, `cargo fmt --check`, `clippy -D warnings` and Rust tests on pushes to `main`, PRs and manual runs. Never tags or publishes.
+- **Tag releases ([`.github/workflows/release.yml`](.github/workflows/release.yml))**: only pushing a `v*` tag triggers a release. The workflow syncs the tag's `X.Y.Z` version into `package.json`, `tauri.conf.json`, `Cargo.toml` and `Cargo.lock` on that exact commit, runs all tests, `fmt` and `clippy`, builds the NSIS installer once, and only then creates a GitHub Release with `CS2ReplayStudio-Setup.exe`, `SHA256SUMS.txt` and auto-generated notes (label grouping in [`.github/release.yml`](.github/release.yml)). Tags containing `-` (e.g. `-beta.1`, `-rc.1`) are published as **Pre-release** and never set as Latest, so the in-app updater (stable-only) ignores them.
 
-Every stable release is offered by the in-app updater. Local development never rewrites version files or pushes tags.
+Releasing takes three commands (tag a commit that is already on `origin/main`):
+
+```bash
+# 1. Make sure your code is committed and pushed to main
+git push origin main
+
+# 2. Create a new version tag (e.g. v0.2.0-beta.1 for a beta)
+git tag v0.1.1
+
+# 3. Push the tag to trigger GitHub Actions build and release
+git push origin v0.1.1
+```
+
+Pushed tags are immutable; fix bugs by publishing a new patch version instead of moving a tag.
 
 ## License
 
