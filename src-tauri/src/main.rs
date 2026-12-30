@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod codec;
+mod dirs;
 mod files;
 mod inventory;
 mod plan;
@@ -299,6 +300,10 @@ fn main() {
             load_plan,
             open_folder,
             open_releases,
+            dirs::demo_dir_status,
+            dirs::open_demo_dir,
+            dirs::pick_demo_dir,
+            dirs::pick_demo_in_dir,
             update::check_app_update,
             update::install_app_update,
             sticker_catalog,

@@ -150,7 +150,7 @@ fn registry_steam_path() -> Option<PathBuf> {
     None
 }
 
-fn candidates() -> Vec<PathBuf> {
+pub(crate) fn cs2_game_dirs() -> Vec<PathBuf> {
     let mut roots = vec![];
     if let Ok(app) = env::var("CS2_GAME_DIR") {
         push_unique(&mut roots, PathBuf::from(app));
@@ -205,7 +205,7 @@ impl Inventory {
         for (id, _, _, name) in rows {
             keys.insert(format!("stickers/{name}_png"), format!("s{id}"));
         }
-        for d in candidates() {
+        for d in cs2_game_dirs() {
             let Ok(index) = fs::read(d.join("pak01_dir.vpk")) else {
                 continue;
             };

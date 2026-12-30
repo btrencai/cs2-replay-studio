@@ -774,7 +774,13 @@ function App() {
           </div>
         </div>
       ) : (
-        <Welcome onOpen={() => open()} />
+        <Welcome
+          onOpen={() => open()}
+          onOpenPath={(path) => void open(path)}
+          onOpenLocalFolder={(configs) => void folder(configs)}
+          onError={fail}
+          onNotify={(msg) => notify(msg)}
+        />
       )}
       {notice && (
         <div className="toast" role="status" aria-live="polite">
