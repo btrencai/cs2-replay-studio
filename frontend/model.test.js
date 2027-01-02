@@ -22,6 +22,8 @@ import {
   sideAvailable,
   applyWornSkins,
   hasUnsavedDrafts,
+  resumeDraft,
+  draftForOpen,
 } from "./model";
 test("every weapon and knife in the catalog is reachable", () => {
   const all = weaponOrder;
@@ -441,4 +443,187 @@ test("hasUnsavedDrafts detects both active and stashed player edits", () => {
   expect(hasUnsavedDrafts(m, "a", reordered, new Map())).toBe(false);
   reordered.teams[2].picks[7].wear += 0.001;
   expect(hasUnsavedDrafts(m, "a", reordered, new Map())).toBe(true);
+});
+
+test("hasUnsavedDrafts ignores a stale stash of the current player but keeps detecting others", () => {
+  const a = { name: "a", id: "a", own: { 2: [7], 3: [16] }, skins: {} };
+  const b = { name: "b", id: "b", own: { 2: [4], 3: [16] }, skins: {} };
+  const m = {
+    file: "a.dem",
+    info: { map: "de_dust2", patch: 1, key: "k", players: [a, b] },
+  };
+  const cleanA = applyWornSkins(a);
+  const cleanB = applyWornSkins(b);
+  const editA = put(cleanA, 2, {
+    ...cleanA.teams[2].picks[7],
+    keep: false,
+    wear: cleanA.teams[2].picks[7].wear + 0.001,
+  });
+  const editB = put(cleanB, 2, {
+    ...cleanB.teams[2].picks[4],
+    keep: false,
+    wear: cleanB.teams[2].picks[4].wear + 0.001,
+  });
+  // Edit A, switch to B (stash old A), switch back to A, undo A: the stale
+  // stashed A must not be reported as an unsaved edit of the current player.
+  const staleA = new Map([["a", editA]]);
+  expect(hasUnsavedDrafts(m, "a", editA, new Map())).toBe(true);
+  expect(hasUnsavedDrafts(m, "a", cleanA, staleA)).toBe(false);
+  expect(hasUnsavedDrafts(m, "a", editA, staleA)).toBe(true);
+  // Other players' stashed edits are still unsaved work that an import discards.
+  const stashedB = new Map([
+    ["a", editA],
+    ["b", editB],
+  ]);
+  expect(hasUnsavedDrafts(m, "a", cleanA, stashedB)).toBe(true);
+  expect(hasUnsavedDrafts(m, "a", cleanA, new Map([["b", cleanB]]))).toBe(
+    false,
+  );
+  // Even with the current player's stash stale, the other player's edit counts.
+  expect(
+    hasUnsavedDrafts(
+      m,
+      "a",
+      cleanA,
+      new Map([
+        ["a", editA],
+        ["b", editB],
+      ]),
+    ),
+  ).toBe(true);
+});
+
+test("resumeDraft only restores a tagged draft matching replay key and player", () => {
+  const a = { name: "a", id: "a", own: { 2: [7], 3: [16] }, skins: {} };
+  const b = { name: "b", id: "b", own: { 2: [4], 3: [16] }, skins: {} };
+  const m = {
+    file: "a.dem",
+    info: { map: "de_dust2", patch: 1, key: "match-key-a", players: [a, b] },
+  };
+  const cleanA = applyWornSkins(a);
+  const editA = put(cleanA, 2, {
+    ...cleanA.teams[2].picks[7],
+    keep: false,
+    wear: cleanA.teams[2].picks[7].wear + 0.001,
+  });
+  const settings = {
+    ...initial(),
+    preferredPlayer: "a",
+    draft: editA,
+    draftKey: m.info.key,
+  };
+  // Full JSON persistence round trip keeps the identity and the draft.
+  const restored = restore(JSON.parse(JSON.stringify(settings)));
+  expect(restored.draftKey).toBe(m.info.key);
+  expect(restored.preferredPlayer).toBe("a");
+  expect(restored.draft).toEqual(editA);
+  // Only the first open of the replay may resume; re-importing the same file
+  // later (even after confirming discard of edits) starts from worn skins.
+  expect(resumeDraft(restored, m.info.key, "a", false)).toBeUndefined();
+  expect(resumeDraft(restored, m.info.key, "a", true)).toEqual(editA);
+  // A different replay, a different player or a missing player id never matches.
+  expect(resumeDraft(restored, "match-key-b", "a", true)).toBeUndefined();
+  expect(resumeDraft(restored, m.info.key, "b", true)).toBeUndefined();
+  expect(resumeDraft(restored, m.info.key, undefined, true)).toBeUndefined();
+  // Untagged legacy profiles (no draftKey) never get their draft restored.
+  const legacy = restore({ ...settings, draftKey: undefined });
+  expect(legacy.draftKey).toBeUndefined();
+  expect("draftKey" in legacy).toBe(false);
+  expect(resumeDraft(legacy, m.info.key, "a", true)).toBeUndefined();
+  // Invalid draftKey values are dropped like other invalid optional fields.
+  for (const bad of [null, 7, {}, [], true, ""]) {
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const r = restore({ ...settings, draftKey: bad });
+      expect(r.draftKey).toBeUndefined();
+      expect(resumeDraft(r, m.info.key, "a", true)).toBeUndefined();
+    } finally {
+      console.warn = origWarn;
+    }
+  }
+  // A corrupted draft falls back to the default draft and loses its tag.
+  const expired = preset("kit");
+  expired.teams[2].picks[7].kit = 999999;
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const broken = restore({ ...settings, draft: expired });
+    expect(broken.draft).toEqual(initial().draft);
+    expect(broken.draftKey).toBeUndefined();
+    expect(resumeDraft(broken, m.info.key, "a", true)).toBeUndefined();
+  } finally {
+    console.warn = origWarn;
+  }
+});
+
+test("draftForOpen resumes only on the first open and never after a confirmed re-import", () => {
+  const a = { name: "a", id: "a", own: { 2: [7], 3: [16] }, skins: {} };
+  const b = { name: "b", id: "b", own: { 2: [4], 3: [16] }, skins: {} };
+  const m = {
+    file: "a.dem",
+    info: { map: "de_dust2", patch: 1, key: "match-key-a", players: [a, b] },
+  };
+  const cleanA = applyWornSkins(a);
+  const cleanB = applyWornSkins(b);
+  const editA = put(cleanA, 2, {
+    ...cleanA.teams[2].picks[7],
+    keep: false,
+    wear: cleanA.teams[2].picks[7].wear + 0.001,
+  });
+  const saved = {
+    ...initial(),
+    preferredPlayer: "a",
+    draft: editA,
+    draftKey: m.info.key,
+  };
+  // First open (bootstrap) of the matching replay resumes the tagged draft.
+  expect(draftForOpen(saved, m.info.key, a, true, cleanA)).toEqual(editA);
+  // A later import of the same file — including after the user confirmed
+  // discarding the draft — starts from the worn loadout, never the old draft.
+  expect(draftForOpen(saved, m.info.key, a, false, cleanA)).toEqual(cleanA);
+  // ...but the player who was not selected gets their own worn loadout.
+  expect(draftForOpen(saved, m.info.key, b, true, cleanB)).toEqual(cleanB);
+  // Missing identity/player always falls back to worn skins.
+  expect(
+    draftForOpen(
+      { ...initial(), preferredPlayer: "a", draft: editA },
+      m.info.key,
+      a,
+      true,
+      cleanA,
+    ),
+  ).toEqual(cleanA);
+  expect(draftForOpen(saved, "match-key-b", a, true, cleanA)).toEqual(cleanA);
+});
+
+test("first open is derived from an empty matchRef so manual import, drag-drop and retry all resume", () => {
+  const a = { name: "a", id: "a", own: { 2: [7], 3: [16] }, skins: {} };
+  const m = {
+    file: "a.dem",
+    info: { map: "de_dust2", patch: 1, key: "match-key-a", players: [a] },
+  };
+  const cleanA = applyWornSkins(a);
+  const editA = put(cleanA, 2, {
+    ...cleanA.teams[2].picks[7],
+    keep: false,
+    wear: cleanA.teams[2].picks[7].wear + 0.001,
+  });
+  const saved = {
+    ...initial(),
+    preferredPlayer: "a",
+    draft: editA,
+    draftKey: m.info.key,
+  };
+  // Mirrors open(): firstOpen is read before the match is replaced.
+  const openDraft = (matchRef) => {
+    const firstOpen = !matchRef;
+    return draftForOpen(saved, m.info.key, a, firstOpen, cleanA);
+  };
+  // No match loaded yet: bootstrap, manual import, drag-drop, retry all resume.
+  for (const matchRef of [undefined, null]) {
+    expect(openDraft(matchRef)).toEqual(editA);
+  }
+  // Re-import while a match is already loaded: discard path starts clean.
+  expect(openDraft({ file: "a.dem" })).toEqual(cleanA);
 });
