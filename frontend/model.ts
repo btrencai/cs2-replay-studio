@@ -55,6 +55,8 @@ export type Settings = {
   saved: Save[];
   favorites: string[];
   preferredPlayer?: string;
+  /** Replay key (never a path) the active draft was edited in. */
+  draftKey?: string;
 };
 export type Player = {
   name: string;
@@ -469,8 +471,14 @@ export function restore(raw: unknown): Settings {
     console.warn("收藏夹字段无效，已按空列表恢复。");
   const fallback = initial();
   let draft = fallback.draft;
+  let draftKey: string | undefined;
+  if (raw.draftKey !== undefined && typeof raw.draftKey !== "string") {
+    console.warn("草稿所属回放标识无效，已忽略该标识。");
+  }
   try {
     draft = readPlan(raw.draft);
+    if (typeof raw.draftKey === "string" && raw.draftKey.length > 0)
+      draftKey = raw.draftKey;
   } catch (e) {
     console.warn("草稿包含无效或过期装备参数，已回退为默认草稿：", e);
   }
@@ -486,7 +494,36 @@ export function restore(raw: unknown): Settings {
     saved,
     preferredPlayer:
       typeof raw.preferredPlayer === "string" ? raw.preferredPlayer : undefined,
+    ...(draftKey === undefined ? {} : { draftKey }),
   };
+}
+// A saved draft is only resumable while it is still bound to the same replay
+// and the same player that was selected when it was edited. Untagged legacy
+// profiles cannot prove that, so they keep the live replay-worn loadout.
+// The first successful import can come from startup, the picker or a drop.
+// Later imports must respect the user's decision to discard edits.
+export function resumeDraft(
+  settings: Settings,
+  replayKey: string,
+  playerId: string | undefined,
+  firstOpen = false,
+): Plan | undefined {
+  if (!firstOpen) return undefined;
+  if (!settings.draftKey || !playerId) return undefined;
+  if (settings.draftKey !== replayKey || settings.preferredPlayer !== playerId)
+    return undefined;
+  return settings.draft;
+}
+// Decision for an import: resume only on the first open of a replay whose
+// settings still carry a matching saved draft; anything else starts clean.
+export function draftForOpen(
+  settings: Settings,
+  replayKey: string,
+  player: Player,
+  firstOpen: boolean,
+  worn: Plan,
+): Plan {
+  return resumeDraft(settings, replayKey, player.id, firstOpen) ?? worn;
 }
 // Compares against each player's replay-worn baseline so opening another replay
 // can warn before discarding both the active draft and stashed player drafts.
@@ -535,6 +572,10 @@ export function hasUnsavedDrafts(
     return true;
   };
   for (const [id, plan] of stashed) {
+    // The current player's live draft is the source of truth; a stale stash
+    // entry for that same player (e.g. kept from before switching back) must
+    // not raise a false dirty prompt after the draft is restored.
+    if (id === playerId) continue;
     const p = players.get(id);
     if (!p || !same(plan, applyWornSkins(p))) return true;
   }

@@ -109,43 +109,47 @@ fn safe_asset_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128 && name != ".." && !name.contains(['/', '\\', ':', '\0'])
 }
 
-fn safe_download_url(url: &str) -> bool {
-    url.starts_with(DOWNLOAD_URL_PREFIX)
-        && url.len() <= 2048
-        && !url[DOWNLOAD_URL_PREFIX.len()..].contains("..")
-        && !url.bytes().any(|b| b.is_ascii_control() || b == b' ')
+/// The only download URLs accepted are `releases/download/<tag>/<asset>` on the
+/// official repository, and the asset must be the canonical file name.
+fn official_asset_url(url: &str, tag: &str, asset_name: &str) -> bool {
+    let expected = format!("{DOWNLOAD_URL_PREFIX}{tag}/{asset_name}");
+    url == expected
 }
 
-/// Select `(installer_asset, checksums_asset)` from a release.
-/// Prefers the canonical `CS2ReplayStudio-Setup.exe`, then any NSIS `*setup*.exe`.
+/// Locate the canonical installer and checksum manifest in a release.
+/// Only the exact `CS2ReplayStudio-Setup.exe` and `SHA256SUMS.txt` names are
+/// accepted; any other setup-like exe is never used as a fallback. Both assets
+/// must point at the same official tag's download URL.
 fn select_assets(release: &ReleaseInfo) -> Result<(&ReleaseAsset, &ReleaseAsset), String> {
-    let checksums = release
-        .assets
-        .iter()
-        .find(|a| a.name == CHECKSUMS_NAME && safe_download_url(&a.browser_download_url))
-        .ok_or("该版本缺少 SHA256SUMS.txt，无法安全自动安装。")?;
-
+    if release.draft || release.prerelease {
+        return Err("只能自动安装正式版更新。".into());
+    }
+    validate_release_tag(&release.tag_name)?;
     let installer = release
         .assets
         .iter()
-        .find(|a| a.name.eq_ignore_ascii_case(CANONICAL_INSTALLER_NAME))
-        .or_else(|| {
-            release.assets.iter().find(|a| {
-                let lower = a.name.to_ascii_lowercase();
-                lower.ends_with(".exe") && lower.contains("setup")
-            })
-        })
-        .ok_or("该版本尚未提供安装包（Setup.exe），请前往发布页查看。")?;
-
-    if !safe_asset_name(&installer.name) || !installer.name.to_ascii_lowercase().ends_with(".exe") {
+        .find(|a| a.name == CANONICAL_INSTALLER_NAME)
+        .ok_or("该版本尚未提供安装包（CS2ReplayStudio-Setup.exe），请前往发布页查看。")?;
+    let checksums = release
+        .assets
+        .iter()
+        .find(|a| a.name == CHECKSUMS_NAME)
+        .ok_or("该版本缺少 SHA256SUMS.txt，无法安全自动安装。")?;
+    if !safe_asset_name(&installer.name) || !safe_asset_name(&checksums.name) {
         return Err("安装包文件名不安全，已拒绝下载。".into());
     }
-    if !safe_download_url(&installer.browser_download_url)
-        || !safe_download_url(&checksums.browser_download_url)
-    {
+    if !official_asset_url(
+        &installer.browser_download_url,
+        &release.tag_name,
+        CANONICAL_INSTALLER_NAME,
+    ) || !official_asset_url(
+        &checksums.browser_download_url,
+        &release.tag_name,
+        CHECKSUMS_NAME,
+    ) {
         return Err("安装包下载地址不受信任。".into());
     }
-    if installer.size > MAX_INSTALLER_BYTES {
+    if installer.size == 0 || installer.size > MAX_INSTALLER_BYTES {
         return Err("安装包大小异常，已拒绝下载。".into());
     }
     Ok((installer, checksums))
@@ -202,7 +206,6 @@ async fn read_limited(mut resp: reqwest::Response, max_bytes: u64) -> Result<Vec
 fn check_http_status(status: reqwest::StatusCode) -> Result<(), String> {
     match status.as_u16() {
         200..=299 => Ok(()),
-        404 => Err("暂未找到对应版本的正式版。".into()),
         403 | 429 => Err("GitHub 暂时限制了请求，请稍后重试。".into()),
         code => Err(format!("GitHub 暂不可用（HTTP {code}）。")),
     }
@@ -217,6 +220,73 @@ async fn fetch_release_json(client: &reqwest::Client, url: &str) -> Result<Relea
     check_http_status(resp.status())?;
     let bytes = read_limited(resp, MAX_JSON_BYTES).await?;
     serde_json::from_slice(&bytes).map_err(|_| "无法识别 GitHub Release 信息。".into())
+}
+
+/// Result of querying the latest published release for the update prompt.
+/// `Unavailable` is a valid, successful answer: GitHub's `/releases/latest`
+/// returns 404 while the repository has no published (non-prerelease, non-draft)
+/// release, which is true for prerelease-only repositories. HTTP errors,
+/// rate limits and malformed JSON stay errors and are never mistaken for it.
+enum LatestRelease {
+    Release(ReleaseInfo),
+    Unavailable,
+}
+
+async fn fetch_latest_release(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<LatestRelease, String> {
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("无法连接 GitHub：{e}"))?;
+    if resp.status().as_u16() == 404 {
+        return Ok(LatestRelease::Unavailable);
+    }
+    check_http_status(resp.status())?;
+    let bytes = read_limited(resp, MAX_JSON_BYTES).await?;
+    let release: ReleaseInfo =
+        serde_json::from_slice(&bytes).map_err(|_| "无法识别 GitHub Release 信息。".to_string())?;
+    Ok(LatestRelease::Release(release))
+}
+
+/// The release a check should offer, or `None` when there is no newer stable
+/// version. Drafts, prereleases and already-installed versions are ignored.
+fn candidate_release(
+    latest: LatestRelease,
+    local_version: &str,
+) -> Result<Option<UpdateCandidate>, String> {
+    let LatestRelease::Release(release) = latest else {
+        return Ok(None);
+    };
+    if release.draft || release.prerelease || !is_newer(&release.tag_name, local_version) {
+        return Ok(None);
+    }
+    let (installer, _) = select_assets(&release)?;
+    let version = release.tag_name.trim_start_matches('v').to_string();
+    let tag = release.tag_name.clone();
+    let asset_name = installer.name.clone();
+    let size = installer.size;
+    Ok(Some(UpdateCandidate {
+        version,
+        tag,
+        asset_name,
+        size,
+    }))
+}
+
+/// Verify the tag an install request targets: a strict `vX.Y.Z` that is
+/// newer than the running build. This runs before any network access.
+fn validate_install_version(tag: &str, local_version: &str) -> Result<(), String> {
+    validate_release_tag(tag)?;
+    if !tag.starts_with('v') {
+        return Err("无效的更新版本标签。".into());
+    }
+    if !is_newer(tag, local_version) {
+        return Err("只能自动安装比当前版本更新的正式版。".into());
+    }
+    Ok(())
 }
 
 /// Stream an asset to `dest_part`, enforcing size caps and SHA-256 integrity.
@@ -304,21 +374,10 @@ async fn download_verified(
 pub async fn check_app_update() -> Result<Option<UpdateCandidate>, String> {
     let _guard = acquire_running()?;
     let client = http_client()?;
-    let release = fetch_release_json(&client, &format!("{RELEASES_API}/latest")).await?;
-    if release.draft
-        || release.prerelease
-        || !is_newer(&release.tag_name, env!("CARGO_PKG_VERSION"))
-    {
-        return Ok(None);
-    }
-    let (installer, _) = select_assets(&release)?;
-    let version = release.tag_name.trim_start_matches('v').to_string();
-    Ok(Some(UpdateCandidate {
-        version,
-        tag: release.tag_name.clone(),
-        asset_name: installer.name.clone(),
-        size: installer.size,
-    }))
+    // A 404 here means GitHub has no published stable release yet (e.g. the
+    // repository only contains prereleases); that is a normal, empty answer.
+    let latest = fetch_latest_release(&client, &format!("{RELEASES_API}/latest")).await?;
+    candidate_release(latest, env!("CARGO_PKG_VERSION"))
 }
 
 #[tauri::command]
@@ -327,12 +386,17 @@ pub async fn install_app_update(
     tag: String,
     progress: Channel<u8>,
 ) -> Result<String, String> {
-    validate_release_tag(&tag)?;
+    // Strict, offline validation before any network access: the target must
+    // be a newer vX.Y.Z release than the running build.
+    validate_install_version(&tag, env!("CARGO_PKG_VERSION"))?;
     let _guard = acquire_running()?;
     let client = http_client()?;
     // Re-resolve by tag on the backend; URLs are never accepted from JS.
     let release = fetch_release_json(&client, &format!("{RELEASES_API}/tags/{tag}")).await?;
-    if release.tag_name != tag || release.draft || release.prerelease {
+    if release.tag_name != tag {
+        return Err("安装的版本与请求不一致，已拒绝。".into());
+    }
+    if release.draft || release.prerelease {
         return Err("只能自动安装正式版更新。".into());
     }
     let (installer, checksums) = select_assets(&release)?;
@@ -465,6 +529,197 @@ mod tests {
         assert!(select_assets(&evil).is_err());
     }
 
+    fn release_with(tag: &str, assets: Vec<ReleaseAsset>) -> ReleaseInfo {
+        ReleaseInfo {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
+            assets,
+        }
+    }
+
+    #[test]
+    fn asset_selection_only_accepts_the_canonical_names_for_the_same_tag() {
+        let tag = "v1.2.2";
+        let setup_url = format!("{DOWNLOAD_URL_PREFIX}{tag}/CS2ReplayStudio-Setup.exe");
+        let sums_url = format!("{DOWNLOAD_URL_PREFIX}{tag}/SHA256SUMS.txt");
+        let good = release_with(
+            tag,
+            vec![
+                asset("CS2ReplayStudio-Setup.exe", &setup_url, 20),
+                asset("SHA256SUMS.txt", &sums_url, 80),
+                asset(
+                    "CS2ReplayStudio.exe",
+                    &format!("{DOWNLOAD_URL_PREFIX}{tag}/CS2ReplayStudio.exe"),
+                    10,
+                ),
+            ],
+        );
+        // A release shipping both the portable exe and the canonical installer
+        // must still install: unrelated exes are ignored, never rejected.
+        let (setup, sums) = select_assets(&good).expect("canonical installer with portable exe");
+        assert_eq!(setup.name, CANONICAL_INSTALLER_NAME);
+        assert_eq!(sums.name, CHECKSUMS_NAME);
+
+        // A differently named setup-like exe is no longer an accepted fallback.
+        let other_names = release_with(
+            tag,
+            vec![
+                asset("CS2ReplayStudio-Setup-legacy.exe", &setup_url, 20),
+                asset("installer-setup.exe", &setup_url, 20),
+                asset("my_setup.exe", &setup_url, 20),
+                asset("SHA256SUMS.txt", &sums_url, 80),
+            ],
+        );
+        assert!(select_assets(&other_names).is_err());
+        let renamed_only = release_with(
+            tag,
+            vec![
+                asset("something-setup.exe", &setup_url, 20),
+                asset("SHA256SUMS.txt", &sums_url, 80),
+            ],
+        );
+        assert!(select_assets(&renamed_only).is_err());
+
+        // Same canonical names but URLs pointing at another tag, repo or host.
+        let wrong_tag = release_with(
+            tag,
+            vec![
+                asset(
+                    "CS2ReplayStudio-Setup.exe",
+                    &format!("{DOWNLOAD_URL_PREFIX}v9.9.9/CS2ReplayStudio-Setup.exe"),
+                    20,
+                ),
+                asset("SHA256SUMS.txt", &sums_url, 80),
+            ],
+        );
+        assert!(select_assets(&wrong_tag).is_err());
+        let wrong_sum_tag = release_with(
+            tag,
+            vec![
+                asset("CS2ReplayStudio-Setup.exe", &setup_url, 20),
+                asset(
+                    "SHA256SUMS.txt",
+                    &format!("{DOWNLOAD_URL_PREFIX}v9.9.9/SHA256SUMS.txt"),
+                    80,
+                ),
+            ],
+        );
+        assert!(select_assets(&wrong_sum_tag).is_err());
+        for bad_url in [
+            format!("https://github.com/evil/cs2-replay-studio/releases/download/{tag}/CS2ReplayStudio-Setup.exe"),
+            format!("https://evil.example/{tag}/CS2ReplayStudio-Setup.exe"),
+            format!("{DOWNLOAD_URL_PREFIX}{tag}/../{tag}/CS2ReplayStudio-Setup.exe"),
+            format!("{DOWNLOAD_URL_PREFIX}{tag}/CS2ReplayStudio-Setup.exe?x=1"),
+        ] {
+            let rel = release_with(
+                tag,
+                vec![
+                    asset("CS2ReplayStudio-Setup.exe", &bad_url, 20),
+                    asset("SHA256SUMS.txt", &sums_url, 80),
+                ],
+            );
+            assert!(select_assets(&rel).is_err(), "{bad_url}");
+        }
+
+        // Prerelease and draft releases are never installable.
+        let mut pre = good.clone();
+        pre.prerelease = true;
+        assert!(select_assets(&pre).is_err());
+        let mut draft = good.clone();
+        draft.draft = true;
+        assert!(select_assets(&draft).is_err());
+        let missing_checksums = release_with(
+            tag,
+            vec![asset("CS2ReplayStudio-Setup.exe", &setup_url, 20)],
+        );
+        assert!(select_assets(&missing_checksums).is_err());
+    }
+
+    #[test]
+    fn install_entry_rejects_versions_that_are_not_newer_than_current() {
+        for bad in [
+            "1.2.0",
+            "v1.2.0",
+            "v0.1.0",
+            "v1.02.0",
+            "v1.2",
+            "v1.2.0-beta.1",
+            "v2.0.0/evil",
+            "",
+        ] {
+            assert!(validate_install_version(bad, "1.2.0").is_err(), "{bad}");
+        }
+        assert!(validate_install_version("v1.2.1", "1.2.0").is_ok());
+        assert!(validate_install_version("v2.0.0", "1.99.99").is_ok());
+    }
+
+    #[test]
+    fn candidate_release_handles_latest_release_states_offline() {
+        let tag = "v1.2.3";
+        let assets = |tag: &str| {
+            vec![
+                asset(
+                    "CS2ReplayStudio-Setup.exe",
+                    &format!("{DOWNLOAD_URL_PREFIX}{tag}/CS2ReplayStudio-Setup.exe"),
+                    20,
+                ),
+                asset(
+                    "SHA256SUMS.txt",
+                    &format!("{DOWNLOAD_URL_PREFIX}{tag}/SHA256SUMS.txt"),
+                    80,
+                ),
+            ]
+        };
+        // No published stable release: a valid "nothing to offer" answer.
+        assert!(candidate_release(LatestRelease::Unavailable, "1.2.0")
+            .unwrap()
+            .is_none());
+        // A newer stable release with valid canonical assets is offered.
+        let newer = candidate_release(
+            LatestRelease::Release(release_with(tag, assets(tag))),
+            "1.2.0",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(newer.version, "1.2.3");
+        assert_eq!(newer.tag, tag);
+        assert_eq!(newer.asset_name, CANONICAL_INSTALLER_NAME);
+        assert_eq!(newer.size, 20);
+        // Same version or an older version is not offered.
+        for (rel_tag, local) in [(tag, "1.2.3"), ("v1.0.0", "1.2.0")] {
+            let rel = release_with(rel_tag, assets(rel_tag));
+            assert!(candidate_release(LatestRelease::Release(rel), local)
+                .unwrap()
+                .is_none());
+        }
+        // Drafts and prereleases are never offered.
+        let mut draft = release_with("v1.2.4", assets("v1.2.4"));
+        draft.draft = true;
+        assert!(candidate_release(LatestRelease::Release(draft), "1.2.0")
+            .unwrap()
+            .is_none());
+        let mut pre = release_with("v1.2.4-rc.1", assets("v1.2.4-rc.1"));
+        pre.prerelease = true;
+        assert!(candidate_release(LatestRelease::Release(pre), "1.2.0")
+            .unwrap()
+            .is_none());
+        let mut pre_of_newer = release_with(tag, assets(tag));
+        pre_of_newer.prerelease = true;
+        assert!(
+            candidate_release(LatestRelease::Release(pre_of_newer), "1.2.0")
+                .unwrap()
+                .is_none()
+        );
+        // A newer stable tag that cannot be installed (missing/extra assets)
+        // must not be offered as a candidate.
+        let uninstallable = release_with(
+            "v1.2.4",
+            vec![asset("other-setup.exe", "https://x/other-setup.exe", 1)],
+        );
+        assert!(candidate_release(LatestRelease::Release(uninstallable), "1.2.0").is_err());
+    }
+
     #[test]
     fn parses_sha256sum_formats_strictly() {
         let hex = "a".repeat(64);
@@ -478,6 +733,71 @@ mod tests {
             "CS2ReplayStudio-Setup.exe"
         )
         .is_err());
+    }
+
+    fn serve_status(status: &str, body: &str, extra_head: &str) -> String {
+        let response = format!(
+            "HTTP/1.1 {status}\r\n{extra_head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        format!("http://{addr}/releases/latest")
+    }
+
+    #[test]
+    fn fetch_latest_release_distinguishes_no_stable_release_from_failures() {
+        tauri::async_runtime::block_on(async {
+            let client = http_client().unwrap();
+
+            // 404 on /releases/latest is the documented "no published release"
+            // answer (a repository with only prereleases). It is a valid
+            // outcome, not a failure.
+            let url = serve_status("404 Not Found", r#"{"message":"Not Found"}"#, "");
+            let latest = fetch_latest_release(&client, &url).await.unwrap();
+            assert!(matches!(latest, LatestRelease::Unavailable));
+            assert!(candidate_release(latest, "1.2.0").unwrap().is_none());
+
+            // A valid stable release JSON is parsed and could be offered.
+            let body = format!(
+                r#"{{"tag_name":"v9.9.9","draft":false,"prerelease":false,"assets":[
+                  {{"name":"CS2ReplayStudio-Setup.exe","size":20,"browser_download_url":"{DOWNLOAD_URL_PREFIX}v9.9.9/CS2ReplayStudio-Setup.exe"}},
+                  {{"name":"SHA256SUMS.txt","size":80,"browser_download_url":"{DOWNLOAD_URL_PREFIX}v9.9.9/SHA256SUMS.txt"}}]}}"#
+            );
+            let url = serve_status("200 OK", &body, "Content-Type: application/json\r\n");
+            let latest = fetch_latest_release(&client, &url).await.unwrap();
+            let candidate = candidate_release(latest, "1.2.0").unwrap().unwrap();
+            assert_eq!(candidate.version, "9.9.9");
+
+            // Rate limiting, server errors and invalid JSON are failures, never
+            // mistaken for "no update available".
+            for (status, extra, body) in [
+                (
+                    "403 Forbidden",
+                    "X-RateLimit-Remaining: 0\r\n",
+                    r#"{"message":"API rate limit exceeded"}"#,
+                ),
+                ("429 Too Many Requests", "", r#"{"message":"rate limited"}"#),
+                ("500 Internal Server Error", "", "boom"),
+                ("200 OK", "", "not json at all"),
+                ("200 OK", "", r#"{"unexpected":"shape"}"#),
+            ] {
+                let url = serve_status(status, body, extra);
+                let result = fetch_latest_release(&client, &url).await;
+                assert!(
+                    result.is_err(),
+                    "status {status} body {body} must be an error"
+                );
+            }
+        });
     }
 
     fn serve_once(body: Vec<u8>) -> String {
@@ -554,10 +874,24 @@ mod tests {
     fn live_https_client_fetches_latest_release() {
         tauri::async_runtime::block_on(async {
             let client = http_client().expect("client");
-            let release = fetch_release_json(&client, &format!("{RELEASES_API}/latest"))
+            let latest = fetch_latest_release(&client, &format!("{RELEASES_API}/latest"))
                 .await
                 .expect("HTTPS fetch from GitHub API");
-            assert!(release.tag_name.starts_with('v'));
+            match latest {
+                // The repository currently publishes only prereleases, so
+                // /releases/latest legitimately answers 404.
+                LatestRelease::Unavailable => {}
+                LatestRelease::Release(release) => {
+                    assert!(release.tag_name.starts_with('v'), "{:?}", release.tag_name);
+                    assert!(!release.draft, "latest release must not be a draft");
+                    assert!(!release.prerelease, "latest release must be stable");
+                    // A stable latest release must still pass the same
+                    // installability checks the app uses.
+                    let (installer, checksums) = select_assets(&release).expect("canonical assets");
+                    assert_eq!(installer.name, CANONICAL_INSTALLER_NAME);
+                    assert_eq!(checksums.name, CHECKSUMS_NAME);
+                }
+            }
         });
     }
 }

@@ -26,7 +26,7 @@ export function Updates() {
       setStatus(
         found
           ? `发现新版本 v${found.version}（安装包 ${mb(found.size)} MB），下载完成后将自动校验 SHA-256。`
-          : "当前已是最新版本（或发布页尚未更新安装包信息）。",
+          : "暂无可用的正式版更新。",
       );
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));

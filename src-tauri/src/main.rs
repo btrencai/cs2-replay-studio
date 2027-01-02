@@ -10,7 +10,6 @@ mod update;
 use codec::Session;
 use serde_json::{json, Value};
 use std::{
-    fs,
     path::PathBuf,
     process::Command,
     sync::{Arc, Mutex},
@@ -26,10 +25,11 @@ fn text(e: impl std::fmt::Display) -> String {
 fn bootstrap(inventory: State<'_, Arc<inventory::Inventory>>) -> Result<Value> {
     let settings = files::settings()?;
     let state = if settings.is_file() {
-        let raw = fs::read(&settings).map_err(text)?;
-        if raw.len() > 16 << 20 {
-            return Err("配置库异常，请检查 profiles/studio.json".into());
-        }
+        let raw = files::read_limited(
+            &settings,
+            16 << 20,
+            "配置库异常，请检查 profiles/studio.json",
+        )?;
         serde_json::from_slice(&raw)
             .map_err(|_| "无法读取 profiles/studio.json。请先备份损坏文件，再移出该目录。")?
     } else {
@@ -87,7 +87,9 @@ fn open_folder(configs: bool) -> Result<()> {
 #[tauri::command]
 fn open_releases() -> Result<()> {
     open_target(std::ffi::OsStr::new(
-        "https://github.com/btrencai/cs2-replay-studio/releases/latest",
+        // The full list (not /releases/latest) also shows the repository when
+        // it has no stable release yet, or only prereleases.
+        "https://github.com/btrencai/cs2-replay-studio/releases",
     ))
 }
 // Strict percent decoding for gear URLs produced by convertFileSrc.
@@ -147,12 +149,9 @@ async fn load_plan() -> Result<Option<Value>> {
         else {
             return Ok(None);
         };
-        if fs::metadata(&path).map_err(text)?.len() > 2 << 20 {
-            return Err("单个方案不能超过 2 MiB。".into());
-        }
+        let raw = files::read_limited(&path, 2 << 20, "单个方案不能超过 2 MiB。")?;
         Ok(Some(
-            serde_json::from_slice(&fs::read(path).map_err(text)?)
-                .map_err(|_| "请导入本工具生成的 JSON 方案。")?,
+            serde_json::from_slice(&raw).map_err(|_| "请导入本工具生成的 JSON 方案。")?,
         ))
     })
     .await

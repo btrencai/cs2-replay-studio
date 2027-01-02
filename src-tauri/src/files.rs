@@ -358,6 +358,24 @@ fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 pub fn settings() -> Result<PathBuf> {
     Ok(folder("profiles")?.join("studio.json"))
 }
+/// Read a small JSON file (settings, imported plan) with a hard byte cap.
+/// The cap is enforced while reading, so an oversized file is never loaded
+/// into memory even if its metadata is stale or missing.
+pub fn read_limited(path: &Path, limit: u64, too_large: &str) -> Result<Vec<u8>> {
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if meta.len() > limit {
+        return Err(too_large.into());
+    }
+    let mut data = Vec::with_capacity(meta.len().min(limit) as usize);
+    file.take(limit + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() as u64 > limit {
+        return Err(too_large.into());
+    }
+    Ok(data)
+}
 pub fn save(data: &[u8]) -> Result<()> {
     if data.len() > 16 << 20 {
         return Err("配置库超过 16 MiB，请先导出并整理旧配置。".into());

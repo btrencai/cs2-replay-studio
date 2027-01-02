@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -46,6 +46,7 @@ import {
   type Plan,
   type Choice,
   hasUnsavedDrafts,
+  draftForOpen,
 } from "./model";
 import { Inspector, Sidebar } from "./editor";
 import { Gallery } from "./gallery";
@@ -55,6 +56,8 @@ import { Logo } from "./Logo";
 import { Updates } from "./updates";
 import { Welcome } from "./welcome";
 import { previewMatch } from "./preview";
+import { createCloseGuard } from "./closeGuard";
+import { createSaveQueue } from "./saveQueue";
 import "./style.css";
 import "./panels.css";
 import "./clean.css";
@@ -119,7 +122,12 @@ function WindowControls() {
         aria-label="关闭"
         title="关闭"
         onClick={() => {
-          void getCurrentWebviewWindow().close();
+          // close() emits closeRequested; onCloseRequested is the single
+          // interception point that waits for the pending save and prevents
+          // the close when it fails or the user cancels.
+          void getCurrentWebviewWindow()
+            .close()
+            .catch(() => {});
         }}
       >
         <X />
@@ -135,6 +143,7 @@ function App() {
   }));
   const [ready, setReady] = useState(false);
   const [safe, setSafe] = useState(false);
+  const safeRef = useRef(false);
   const [status, setStatus] = useState("读取配置中…");
   const [icons, setIcons] = useState(0);
   const [key, select] = useState(7);
@@ -147,12 +156,6 @@ function App() {
   const [error, setError] = useState("");
   const history = useRef<Plan[]>([]);
   const pending = useRef(false);
-  const saveBox = useRef({
-    timer: undefined as number | undefined,
-    seq: 0,
-    chain: Promise.resolve() as Promise<void>,
-    pending: null as Settings | null,
-  });
   const mounted = useRef(true);
   const openSeq = useRef(0);
   const matchRef = useRef(match);
@@ -168,6 +171,29 @@ function App() {
   useEffect(() => {
     matchRef.current = match;
   }, [match]);
+  const queue = useRef<ReturnType<typeof createSaveQueue> | null>(null);
+  if (!queue.current) {
+    queue.current = createSaveQueue({
+      write: async (snapshot) => {
+        await invoke("save_settings", { state: snapshot });
+      },
+      onSaving: () => {
+        if (mounted.current) setStatus("保存中…");
+      },
+      onSaved: () => {
+        if (mounted.current) setStatus("草稿已保存");
+      },
+      onFailed: (error) => {
+        if (mounted.current) {
+          setStatus("保存失败");
+          notify("设置自动保存失败：" + error);
+        }
+      },
+    });
+  }
+  useEffect(() => {
+    safeRef.current = safe;
+  }, [safe]);
   const team = draft.teams[side];
   const pick = equipped(team, key);
   const player = match?.info.players.find(
@@ -225,7 +251,15 @@ function App() {
     replace(next);
   };
   const update = (patch: Partial<Settings>) =>
-    commitState({ ...currentSettings.current, ...patch });
+    commitState(
+      matchRef.current
+        ? {
+            ...currentSettings.current,
+            ...patch,
+            draftKey: matchRef.current.info.key,
+          }
+        : { ...currentSettings.current, ...patch },
+    );
   const close = () => show(null);
   function fail(e: unknown) {
     setError(e instanceof Error ? e.message : String(e));
@@ -251,34 +285,57 @@ function App() {
   }
   const folder = (configs: boolean) =>
     invoke("open_folder", { configs }).catch(fail);
-  const flushSettingsSave = useCallback((): Promise<void> => {
-    const box = saveBox.current;
-    window.clearTimeout(box.timer);
-    box.timer = undefined;
-    const snap = box.pending;
-    box.pending = null;
-    if (!snap || !native) return box.chain;
-    const writeSeq = ++box.seq;
-    if (mounted.current) setStatus("保存中…");
-    // Serialize disk writes so an older snapshot can never land after a newer one.
-    box.chain = box.chain.then(async () => {
-      try {
-        await invoke("save_settings", { state: snap });
-        if (mounted.current && writeSeq === box.seq) setStatus("草稿已保存");
-      } catch (e) {
-        if (mounted.current && writeSeq === box.seq) {
-          setStatus("保存失败");
-          notify(
-            "设置自动保存失败：" + (e instanceof Error ? e.message : String(e)),
-          );
-        }
-      }
+  const closeGuard = useRef<ReturnType<typeof createCloseGuard> | null>(null);
+  // Resolves true when the window may actually close. Shared by the in-app
+  // close button and the native onCloseRequested handler below.
+  const confirmClose = async () => {
+    const decision = await closeGuard.current!.request();
+    if (decision.action === "wait") {
+      setStatus("正在保存…");
+      notify("正在保存最新草稿，请稍候…");
+      return false;
+    }
+    if (decision.action === "stay") {
+      setStatus("保存失败");
+      notify("配置尚未保存，窗口保持打开。");
+      return false;
+    }
+    return true;
+  };
+  const closeRef = useRef(confirmClose);
+  closeRef.current = confirmClose;
+  if (!closeGuard.current) {
+    closeGuard.current = createCloseGuard({
+      // A read-only profile (`safe === false`) is never written to. Settling
+      // the real queue is what makes failure/retry honest instead of trusting
+      // a cached boolean.
+      flush: async () =>
+        safeRef.current && native
+          ? queue.current!.settle()
+          : { ok: true, error: "" },
+      failedMessage: (error) =>
+        "配置保存失败：" +
+        error +
+        "\n\n放弃保存并退出会丢失尚未写入的草稿修改。确定要放弃保存并退出吗？",
+      confirmDiscard: (message) => window.confirm(message),
     });
-    return box.chain;
+  }
+  useEffect(() => {
+    // `mounted.current` only gates status updates; the close path no longer
+    // depends on React unmounting because destroying the window cancels async
+    // work. The close guard flushes and waits before destroy is allowed.
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      openSeq.current += 1;
+      if (safeRef.current && native) void queue.current!.flush();
+    };
   }, []);
   function choose(p: Player) {
     if (p.id !== player?.id) {
-      if (player) drafts.current.set(player.id, draft);
+      if (player) {
+        drafts.current.set(player.id, draft);
+      }
       history.current = [];
       const nextSide = firstOwned(p, side) !== undefined ? side : other(side);
       select(firstOwned(p, nextSide) ?? loadoutSlots(p, nextSide)[0]);
@@ -297,6 +354,10 @@ function App() {
       return;
     }
     const current = currentSettings.current;
+    // A replay is only "first opened" while no match is loaded yet. Pick the
+    // flag before the import replaces matchRef so bootstrap, manual import,
+    // drag-and-drop, a cancelled import and a retry all share the same rule.
+    const firstOpen = !matchRef.current;
     if (
       !settings &&
       matchRef.current &&
@@ -313,7 +374,7 @@ function App() {
       return;
     const seq = ++openSeq.current;
     pending.current = true;
-    void flushSettingsSave();
+    if (safeRef.current) void queue.current!.flush();
     if (path) stage({ label: "读取回放文件", progress: 0 });
     try {
       const data = await invoke<Match | null>("import_match", {
@@ -335,10 +396,20 @@ function App() {
           ? preferred.side
           : other(preferred.side);
       select(firstOwned(p, nextSide) ?? loadoutSlots(p, nextSide)[0]);
-      update({
+      // Restore only on the first successful import. Reopening after a
+      // confirmed discard starts from the replay-worn loadout.
+      commitState({
+        ...preferred,
         preferredPlayer: p.id,
         side: nextSide,
-        draft: applyWornSkins(p),
+        draftKey: data.info.key,
+        draft: draftForOpen(
+          preferred,
+          data.info.key,
+          p,
+          firstOpen,
+          applyWornSkins(p),
+        ),
       });
       show("players");
     } catch (e) {
@@ -408,19 +479,28 @@ function App() {
       return;
     }
     const current = getCurrentWebviewWindow();
-    const listeners = [
-      current.onDragDropEvent(({ payload }) => {
-        dragging(payload.type === "enter" || payload.type === "over");
-        if (payload.type === "drop" && !pending.current) {
-          if (document.querySelector("dialog[open]")) return;
-          if (payload.paths.length === 1)
-            void openRef.current(payload.paths[0]);
-          else fail("请一次拖入一场回放。");
-        }
-      }),
-    ];
-    Promise.all(listeners).catch((e) =>
+    const dragListener = current.onDragDropEvent(({ payload }) => {
+      dragging(payload.type === "enter" || payload.type === "over");
+      if (payload.type === "drop" && !pending.current) {
+        if (document.querySelector("dialog[open]")) return;
+        if (payload.paths.length === 1) void openRef.current(payload.paths[0]);
+        else fail("请一次拖入一场回放。");
+      }
+    });
+    // Native close button, Alt+F4 and the in-app close button all arrive
+    // here; onCloseRequested destroys the window only after the handler
+    // returns without preventDefault. Awaiting the flush keeps the window
+    // alive while the latest snapshot is still being written.
+    const closeListener = current.onCloseRequested(async (event) => {
+      if (!(await closeRef.current())) event.preventDefault();
+    });
+    dragListener.catch((e) =>
       notify("拖放初始化失败，可点击导入回放。" + String(e)),
+    );
+    // A failure to hook close protection is reported as such (a save might be
+    // dropped on exit); it must not be worded as a drag-and-drop problem.
+    closeListener.catch((e) =>
+      notify("关闭前保存保护初始化失败，退出时可能不会等待保存。" + String(e)),
     );
     invoke<Boot>("bootstrap")
       .then((x) => {
@@ -428,6 +508,7 @@ function App() {
         const restored = restore(x.state);
         commitState(restored);
         setSafe(true);
+        safeRef.current = true;
         if (x.file) void openRef.current(x.file, restored);
       })
       .catch((e) => {
@@ -436,28 +517,15 @@ function App() {
       })
       .finally(() => setReady(true));
     return () => {
-      for (const l of listeners) l.then((fn) => fn()).catch(() => {});
+      closeGuard.current?.reset();
+      for (const l of [dragListener, closeListener])
+        l.then((fn) => fn()).catch(() => {});
     };
   }, []);
   useEffect(() => {
     if (!ready || !safe || !native) return;
-    const box = saveBox.current;
-    box.pending = state;
-    // Invalidate status updates from any write that is still in flight.
-    box.seq += 1;
-    window.clearTimeout(box.timer);
-    box.timer = window.setTimeout(() => {
-      void flushSettingsSave();
-    }, 400);
-  }, [ready, state, safe, flushSettingsSave]);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      openSeq.current += 1;
-      void flushSettingsSave();
-    };
-  }, [flushSettingsSave]);
+    queue.current!.enqueue(state);
+  }, [ready, state, safe]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
