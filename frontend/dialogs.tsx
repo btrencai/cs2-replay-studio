@@ -58,7 +58,7 @@ export function Players({
             onClick={() => select(p)}
           >
             <UserRound />
-            <span>
+            <span className="player-identity">
               <strong>{p.name || "未命名玩家"}</strong>
               <small>{p.id}</small>
             </span>

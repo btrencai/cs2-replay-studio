@@ -1,3 +1,5 @@
+/* 层级 2/3 · 组件结构层：面板内部排布、弹窗/表单/印花槽结构。
+   主题颜色与最终尺寸以最后加载的 clean.css 为准；本文件不定义最终主题覆盖。 */
 .inspector {
   border-left: 1px solid var(--line);
 }
@@ -115,19 +117,14 @@ input[type="range"] {
 .slot .icon:hover {
   color: var(--tint);
 }
-.add,
 .sticker {
   display: grid;
   place-items: center;
   width: clamp(40px, 5.75vh, 64px);
   height: clamp(40px, 5.75vh, 64px);
   flex: none;
-  border: 1px dashed var(--muted);
+  border: 1px solid var(--edge);
   border-radius: var(--radius);
-}
-.add svg {
-  width: 1.45em;
-  height: 1.45em;
 }
 .slot-name strong {
   white-space: normal;
@@ -171,9 +168,6 @@ input[type="range"] {
   gap: 1em;
   margin-top: 1.2em;
 }
-.keep-hint {
-  padding-top: 1em;
-}
 .copy {
   padding: var(--gap) var(--space) var(--space);
 }
@@ -185,9 +179,6 @@ input[type="range"] {
 .copy .btn:hover {
   border-color: var(--hot);
   color: var(--tint);
-}
-.no-icons {
-  color: var(--orange);
 }
 .modal {
   width: min(610px, 88vw);
@@ -453,13 +444,6 @@ progress {
   .brand {
     font-size: 1.43em;
   }
-  .panes {
-    grid-template-columns: clamp(202px, 20.4vw, 250px) minmax(0, 1fr) clamp(
-        280px,
-        27.5vw,
-        330px
-      );
-  }
   .wear select {
     width: 42%;
     padding-left: 0.5em;
@@ -469,12 +453,6 @@ progress {
   }
 }
 @media (max-width: 1120px) {
-  .theme-end {
-    display: none;
-  }
-  .map {
-    display: none;
-  }
   .brand {
     font-size: 1.34em;
   }
@@ -500,9 +478,6 @@ progress {
     padding-bottom: 10px;
     gap: 9px;
   }
-  .group {
-    height: 30px;
-  }
   .slot {
     height: clamp(49px, 7.55vh, 57px);
   }
@@ -527,10 +502,6 @@ progress {
   }
 }
 @media (max-width: 965px) {
-  .top .divider,
-  .top .btn > .lucide-chevron-down {
-    display: none;
-  }
   .who span {
     max-width: 68px;
   }
@@ -539,8 +510,5 @@ progress {
   }
   .top {
     gap: 8px;
-  }
-  .top .theme {
-    width: 26px;
   }
 }

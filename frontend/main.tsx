@@ -1,11 +1,10 @@
 import { createRoot } from "react-dom/client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   ChevronDown,
   Download,
-  Folder,
   Layers,
   Minus,
   Square,
@@ -50,7 +49,7 @@ import {
 } from "./model";
 import { Inspector, Sidebar } from "./editor";
 import { Gallery } from "./gallery";
-import { Modal } from "./common";
+import { clearFailedPictureCache, Modal } from "./common";
 import { SavePlan, Players, Library, Result, type Exported } from "./dialogs";
 import { Logo } from "./Logo";
 import { Updates } from "./updates";
@@ -58,6 +57,7 @@ import { Welcome } from "./welcome";
 import { previewMatch } from "./preview";
 import { createCloseGuard } from "./closeGuard";
 import { createSaveQueue } from "./saveQueue";
+// CSS 层级：基础骨架 style.css → 组件结构 panels.css → 最终视觉与响应式 clean.css
 import "./style.css";
 import "./panels.css";
 import "./clean.css";
@@ -65,6 +65,16 @@ import "./clean.css";
 type Boot = { state: unknown; file: string | null; icons: number };
 type Progress = { label: string; progress: number };
 type Panel = "players" | "save" | "library" | "result" | "error" | null;
+type ErrorSource = "import" | "export" | "config" | "other";
+function errorSummary(source: ErrorSource) {
+  if (source === "import")
+    return "回放导入未完成：可能是文件损坏、压缩格式不受支持或文件已被移动。当前草稿与已载入回放未被覆盖。";
+  if (source === "export")
+    return "DEM 导出未完成：原回放未被修改，请检查目标目录写入权限、磁盘空间或装备参数后重试。";
+  if (source === "config")
+    return "配置读写未完成：尚未写入的修改仍保留在当前会话中，可先导出配置备份或稍后重试。";
+  return "操作未完成：你可以查看技术细节后重试，或关闭此提示。";
+}
 const native = !!window.__TAURI_INTERNALS__;
 const bootTheme: Settings["theme"] = (() => {
   try {
@@ -152,8 +162,64 @@ function App() {
   const [progress, stage] = useState<Progress | null>(null);
   const [exported, setExported] = useState<Exported>();
   const [drag, dragging] = useState(false);
-  const [notice, notify] = useState("");
-  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+  const notify = useCallback(
+    (text: string, kind: "success" | "error" = "success") =>
+      setNotice({ kind, text }),
+    [],
+  );
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [iconRetry, setIconRetry] = useState(0);
+  const retryIcons = useCallback(async () => {
+    clearFailedPictureCache();
+    setIconRetry((n) => n + 1);
+    if (!native) {
+      notify("已重试图片加载；界面预览无本地游戏目录，保持文字预览");
+      return;
+    }
+    try {
+      // Only refresh the icon count here: bootstrap's settings payload must not
+      // overwrite the in-memory draft.
+      const x = await invoke<Boot>("bootstrap");
+      setIcons(x.icons);
+      if (x.icons) notify("已找到本地库存图片，可切换图片模式");
+      else notify("仍未找到本地库存图片，已继续使用列表模式");
+    } catch (e) {
+      notify("检查本地图片失败：" + String(e), "error");
+    }
+  }, [notify]);
+  const handleRetryIcons = useCallback(() => {
+    void retryIcons();
+  }, [retryIcons]);
+  const [errorInfo, setErrorInfo] = useState<{
+    source: ErrorSource;
+    detail: string;
+  } | null>(null);
+  const lastImportPath = useRef<string | null>(null);
+  const confirmResolve = useRef<((ok: boolean) => void) | null>(null);
+  const [confirmReq, setConfirmReq] = useState<{
+    kind: "import" | "close";
+    message: string;
+  } | null>(null);
+  const askConfirm = useCallback(
+    (message: string, kind: "import" | "close"): Promise<boolean> => {
+      confirmResolve.current?.(false);
+      return new Promise<boolean>((resolve) => {
+        confirmResolve.current = resolve;
+        setConfirmReq({ kind, message });
+      });
+    },
+    [],
+  );
+  const settleConfirm = useCallback((ok: boolean) => {
+    const resolve = confirmResolve.current;
+    confirmResolve.current = null;
+    setConfirmReq(null);
+    resolve?.(ok);
+  }, []);
   const history = useRef<Plan[]>([]);
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -186,7 +252,7 @@ function App() {
       onFailed: (error) => {
         if (mounted.current) {
           setStatus("保存失败");
-          notify("设置自动保存失败：" + error);
+          notify("设置自动保存失败：" + error, "error");
         }
       },
     });
@@ -200,44 +266,116 @@ function App() {
     (p) => p.id === state.preferredPlayer,
   );
   const scope = [match?.info.key, player?.id, side].join("-");
-  const source = original(player, side, key);
+  const source = useMemo(
+    () => original(player, side, key),
+    [player, side, key],
+  );
   const baseline = useMemo(() => player && applyWornSkins(player), [player]);
   const initialItem = baseline ? equipped(baseline.teams[side], key) : pick;
   const item = pick.keep ? initialItem : pick;
   const drafts = useRef(new Map<string, Plan>());
-  const edits = player
-    ? sides.flatMap((s) =>
-        loadoutSlots(player, s).flatMap((slot) => {
-          const choice = equipped(draft.teams[s], slot);
-          return choice.keep
-            ? []
-            : [{ side: s, slot, choice, exportable: owned(player, s, slot) }];
-        }),
-      )
-    : [];
+  const edits = useMemo(
+    () =>
+      player
+        ? sides.flatMap((s) =>
+            loadoutSlots(player, s).flatMap((slot) => {
+              const choice = equipped(draft.teams[s], slot);
+              return choice.keep
+                ? []
+                : [
+                    {
+                      side: s,
+                      slot,
+                      choice,
+                      exportable: owned(player, s, slot),
+                    },
+                  ];
+            }),
+          )
+        : [],
+    [player, draft],
+  );
   // Quick links across both teams give way to the change list while editing.
-  const available =
-    player && (!edits.length || (!source && item.keep))
-      ? sides.flatMap((s) =>
-          ownedSlots(player, s).map((slot) => ({
-            side: s,
-            slot,
-            worn: original(player, s, slot)!,
-          })),
-        )
-      : [];
+  const available = useMemo(
+    () =>
+      player && (!edits.length || (!source && item.keep))
+        ? sides.flatMap((s) =>
+            ownedSlots(player, s).map((slot) => ({
+              side: s,
+              slot,
+              worn: original(player, s, slot)!,
+            })),
+          )
+        : [],
+    [player, edits, source, item.keep],
+  );
   const dirtyCount = edits.filter((edit) => edit.exportable).length;
-  function switchSide(target: Side, slot?: number) {
-    if (!player || (target === side && slot === undefined)) return;
-    const menu = loadoutSlots(player, target);
-    const next =
-      slot ??
-      (menu.includes(key) && owned(player, target, key)
-        ? key
-        : (firstOwned(player, target) ?? menu[0]));
-    update({ side: target });
-    select(next);
-  }
+  const commitState = useCallback((next: Settings) => {
+    currentSettings.current = next;
+    replace(next);
+  }, []);
+  const update = useCallback(
+    (patch: Partial<Settings>) => {
+      const cur = currentSettings.current;
+      commitState(
+        matchRef.current
+          ? { ...cur, ...patch, draftKey: matchRef.current.info.key }
+          : { ...cur, ...patch },
+      );
+    },
+    [commitState],
+  );
+  const change = useCallback(
+    (p: Plan) => {
+      setNotice((prev) => (prev?.kind === "error" ? null : prev));
+      history.current = [
+        currentSettings.current.draft,
+        ...history.current.slice(0, 59),
+      ];
+      update({ draft: p });
+    },
+    [update],
+  );
+  const modify = useCallback(
+    (x: Choice) => {
+      const cur = currentSettings.current;
+      change(put(cur.draft, cur.side, x));
+    },
+    [change],
+  );
+  const switchSide = useCallback(
+    (target: Side, slot?: number) => {
+      if (!player || (target === side && slot === undefined)) return;
+      const menu = loadoutSlots(player, target);
+      const next =
+        slot ??
+        (menu.includes(key) && owned(player, target, key)
+          ? key
+          : (firstOwned(player, target) ?? menu[0]));
+      update({ side: target });
+      select(next);
+    },
+    [player, side, key, update],
+  );
+  const toggleInspector = useCallback(
+    () => setInspectorOpen((open) => !open),
+    [],
+  );
+  const changeView = useCallback(
+    (galleryView: Settings["galleryView"]) => update({ galleryView }),
+    [update],
+  );
+  const star = useCallback(
+    (k: string) => {
+      const favorites = currentSettings.current.favorites;
+      update({
+        favorites: favorites.includes(k)
+          ? favorites.filter((x) => x !== k)
+          : [...favorites, k],
+      });
+    },
+    [update],
+  );
   const activeJob = useRef<Channel<Progress> | null>(null);
   function track() {
     const job = new Channel<Progress>((event) => {
@@ -246,45 +384,27 @@ function App() {
     activeJob.current = job;
     return job;
   }
-  const commitState = (next: Settings) => {
-    currentSettings.current = next;
-    replace(next);
-  };
-  const update = (patch: Partial<Settings>) =>
-    commitState(
-      matchRef.current
-        ? {
-            ...currentSettings.current,
-            ...patch,
-            draftKey: matchRef.current.info.key,
-          }
-        : { ...currentSettings.current, ...patch },
-    );
-  const close = () => show(null);
-  function fail(e: unknown) {
-    setError(e instanceof Error ? e.message : String(e));
+  const close = useCallback(() => show(null), []);
+  const fail = useCallback((e: unknown, source: ErrorSource = "other") => {
+    setErrorInfo({
+      source,
+      detail: e instanceof Error ? e.message : String(e),
+    });
     show("error");
-  }
-  function change(p: Plan) {
-    history.current = [draft, ...history.current.slice(0, 59)];
-    update({ draft: p });
-  }
-  function undo() {
+  }, []);
+  const undo = useCallback(() => {
     const p = history.current.shift();
     if (p) {
       update({ draft: p });
       notify("已撤销上一步");
     }
-  }
-  function modify(x: Choice) {
-    change(put(draft, side, x));
-  }
+  }, [update, notify]);
   function result(x: Exported) {
     setExported(x);
     show("result");
   }
   const folder = (configs: boolean) =>
-    invoke("open_folder", { configs }).catch(fail);
+    invoke("open_folder", { configs }).catch((e) => fail(e, "other"));
   const closeGuard = useRef<ReturnType<typeof createCloseGuard> | null>(null);
   // Resolves true when the window may actually close. Shared by the in-app
   // close button and the native onCloseRequested handler below.
@@ -297,7 +417,7 @@ function App() {
     }
     if (decision.action === "stay") {
       setStatus("保存失败");
-      notify("配置尚未保存，窗口保持打开。");
+      notify("配置尚未保存，窗口保持打开。", "error");
       return false;
     }
     return true;
@@ -317,7 +437,7 @@ function App() {
         "配置保存失败：" +
         error +
         "\n\n放弃保存并退出会丢失尚未写入的草稿修改。确定要放弃保存并退出吗？",
-      confirmDiscard: (message) => window.confirm(message),
+      confirmDiscard: (message) => askConfirm(message, "close"),
     });
   }
   useEffect(() => {
@@ -349,8 +469,10 @@ function App() {
   }
   async function open(path: string | null = null, settings?: Settings) {
     if (pending.current) return;
+    setNotice((prev) => (prev?.kind === "error" ? null : prev));
+    lastImportPath.current = path;
     if (!native) {
-      fail("请在 Tauri 客户端中导入本地文件。");
+      fail("请在 Tauri 客户端中导入本地文件。", "import");
       return;
     }
     const current = currentSettings.current;
@@ -367,9 +489,10 @@ function App() {
         current.draft,
         drafts.current,
       ) &&
-      !window.confirm(
+      !(await askConfirm(
         "当前草稿与回放原装装备不同（包括其他玩家的草稿），导入新回放将覆盖这些草稿修改。\n\n确定放弃当前修改并继续导入吗？",
-      )
+        "import",
+      ))
     )
       return;
     const seq = ++openSeq.current;
@@ -413,7 +536,7 @@ function App() {
       });
       show("players");
     } catch (e) {
-      if (seq === openSeq.current) fail(e);
+      if (seq === openSeq.current) fail(e, "import");
     } finally {
       if (seq === openSeq.current) {
         activeJob.current = null;
@@ -426,6 +549,7 @@ function App() {
     openRef.current = open;
   });
   async function render() {
+    setNotice((prev) => (prev?.kind === "error" ? null : prev));
     if (!match) return open();
     if (!player) {
       show("players");
@@ -444,7 +568,7 @@ function App() {
         }),
       );
     } catch (e) {
-      fail(e);
+      fail(e, "export");
     } finally {
       activeJob.current = null;
       pending.current = false;
@@ -484,7 +608,7 @@ function App() {
       if (payload.type === "drop" && !pending.current) {
         if (document.querySelector("dialog[open]")) return;
         if (payload.paths.length === 1) void openRef.current(payload.paths[0]);
-        else fail("请一次拖入一场回放。");
+        else fail("请一次拖入一场回放。", "import");
       }
     });
     // Native close button, Alt+F4 and the in-app close button all arrive
@@ -495,12 +619,15 @@ function App() {
       if (!(await closeRef.current())) event.preventDefault();
     });
     dragListener.catch((e) =>
-      notify("拖放初始化失败，可点击导入回放。" + String(e)),
+      notify("拖放初始化失败，可点击导入回放。" + String(e), "error"),
     );
     // A failure to hook close protection is reported as such (a save might be
     // dropped on exit); it must not be worded as a drag-and-drop problem.
     closeListener.catch((e) =>
-      notify("关闭前保存保护初始化失败，退出时可能不会等待保存。" + String(e)),
+      notify(
+        "关闭前保存保护初始化失败，退出时可能不会等待保存。" + String(e),
+        "error",
+      ),
     );
     invoke<Boot>("bootstrap")
       .then((x) => {
@@ -513,7 +640,7 @@ function App() {
       })
       .catch((e) => {
         setStatus("配置只读");
-        fail(e);
+        fail(e, "config");
       })
       .finally(() => setReady(true));
     return () => {
@@ -574,8 +701,8 @@ function App() {
     return () => window.removeEventListener("keydown", listener);
   }, []);
   useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => notify(""), 2300);
+    if (!notice || notice.kind !== "success") return;
+    const t = setTimeout(() => setNotice(null), 2300);
     return () => clearTimeout(t);
   }, [notice]);
   if (!ready)
@@ -636,6 +763,37 @@ function App() {
             <Logo /> CS2 Replay Studio
           </div>
         )}
+        {match && (
+          <div className="top-quick" role="group" aria-label="快捷操作">
+            <button
+              type="button"
+              className="icon"
+              title="导入回放 · Ctrl + O"
+              aria-label="导入回放"
+              onClick={() => void open()}
+            >
+              <FileUp />
+            </button>
+            <button
+              type="button"
+              className="icon"
+              title="选择玩家"
+              aria-label="切换玩家"
+              onClick={() => show("players")}
+            >
+              <UsersRound />
+            </button>
+            <button
+              type="button"
+              className="icon"
+              title="配置库"
+              aria-label="打开配置库"
+              onClick={() => show("library")}
+            >
+              <Layers />
+            </button>
+          </div>
+        )}
         <div className="spacer" />
         {match && (
           <span
@@ -671,27 +829,42 @@ function App() {
             <button
               type="button"
               className="btn"
+              aria-label="保存配置"
               title="保存配置 · Ctrl + S"
               onClick={() => show("save")}
             >
               <Save />
-              保存配置
+              <span className="btn-label">保存配置</span>
             </button>
-            <button
-              type="button"
-              className="btn primary"
-              aria-label="导出 DEM"
-              title={
-                dirtyCount
-                  ? "导出 " + dirtyCount + " 项装备修改"
-                  : "请先修改本场持有的装备"
-              }
-              disabled={!!progress || !dirtyCount}
-              onClick={() => render()}
-            >
-              <Download />
-              导出 DEM{dirtyCount > 0 && <b>{dirtyCount}</b>}
-            </button>
+            <div className="export-wrap">
+              <span id="export-hint" className="export-hint">
+                可导出修改 {dirtyCount} 项
+                {!dirtyCount && (
+                  <small>请先修改本场持有的装备，仅配置修改不计入</small>
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn primary"
+                aria-label="导出 DEM"
+                aria-describedby="export-hint"
+                aria-disabled={!!progress || !dirtyCount}
+                data-disabled={!!progress || !dirtyCount ? "true" : undefined}
+                title={
+                  dirtyCount
+                    ? "导出 " + dirtyCount + " 项装备修改"
+                    : "可导出修改 0 项：请先修改本场持有的装备；仅保存到配置的修改不计入导出"
+                }
+                onClick={() => {
+                  if (progress || !dirtyCount) return;
+                  void render();
+                }}
+              >
+                <Download />
+                <span className="btn-label">导出 DEM</span>
+                {dirtyCount > 0 && <b>{dirtyCount}</b>}
+              </button>
+            </div>
           </>
         ) : (
           <Updates />
@@ -699,36 +872,37 @@ function App() {
         <WindowControls />
       </header>
       {match ? (
-        <div className="panes">
+        <div className={"panes" + (inspectorOpen ? " inspector-open" : "")}>
           <nav className="rail" aria-label="快捷操作">
             <button
               className="rail-btn"
-              title="导入回放 · Ctrl + O"
               aria-label="导入回放"
+              data-tip="导入回放 · Ctrl + O"
               onClick={() => open()}
             >
-              <Folder />
+              <FileUp />
             </button>
             <button
               className="rail-btn"
-              title="选择玩家"
               aria-label="切换玩家"
+              data-tip="切换玩家"
               onClick={() => show("players")}
             >
               <UsersRound />
             </button>
             <button
               className="rail-btn"
-              title="配置库"
               aria-label="打开配置库"
+              data-tip="配置库"
               onClick={() => show("library")}
             >
               <Layers />
             </button>
+            <span className="rail-divider" aria-hidden="true" />
             <button
               className="rail-btn"
-              title="打开回放目录"
               aria-label="打开回放目录"
+              data-tip="打开回放目录"
               onClick={() => folder(false)}
             >
               <FolderOpen />
@@ -754,16 +928,26 @@ function App() {
             source={source}
             noIcons={!icons}
             view={state.galleryView}
-            changeView={(galleryView) => update({ galleryView })}
-            star={(k) =>
-              update({
-                favorites: favorites.includes(k)
-                  ? favorites.filter((x) => x !== k)
-                  : [...favorites, k],
-              })
-            }
+            changeView={changeView}
+            star={star}
+            inspectorOpen={inspectorOpen}
+            toggleInspector={toggleInspector}
+            iconRetry={iconRetry}
+            retryIcons={handleRetryIcons}
           />
-          <div className="details">
+          <div className="details" id="details-pane">
+            <div className="drawer-bar">
+              <strong>外观设置与清单</strong>
+              <button
+                type="button"
+                className="icon"
+                aria-label="收起外观设置"
+                title="收起外观设置"
+                onClick={() => setInspectorOpen(false)}
+              >
+                <X />
+              </button>
+            </div>
             <Inspector
               noIcons={!icons}
               canCopy={
@@ -792,8 +976,11 @@ function App() {
               }}
             />
             {available.length > 0 && (
-              <section className="changes available">
-                <h2>
+              <section
+                className="changes available"
+                aria-labelledby="available-changes-heading"
+              >
+                <h2 id="available-changes-heading">
                   <Layers />
                   本场可换肤 <span className="count">{available.length}</span>
                 </h2>
@@ -816,16 +1003,22 @@ function App() {
               </section>
             )}
             {edits.length > 0 && (
-              <section className="changes">
-                <h2>
+              <section
+                className="changes"
+                aria-labelledby="edits-changes-heading"
+              >
+                <h2 id="edits-changes-heading">
                   <ClipboardList />
-                  修改清单 <span className="count">{edits.length}</span>
+                  修改 {edits.length} 项 · 可导出 {dirtyCount} 项
                 </h2>
                 <div className="scroll">
                   {edits.map(({ side: s, slot, choice, exportable }) => (
                     <button
                       key={s + "-" + slot}
                       onClick={() => switchSide(s, slot)}
+                      aria-current={
+                        s === side && slot === key ? "true" : undefined
+                      }
                       title={
                         exportable ? "查看修改" : "本场未持有，仅保存到配置"
                       }
@@ -842,12 +1035,27 @@ function App() {
           </div>
         </div>
       ) : (
-        <Welcome onOpen={() => open()} />
+        <Welcome onOpen={() => void open()} canImport={native} />
       )}
       {notice && (
-        <div className="toast" role="status" aria-live="polite">
-          <CheckCircle2 />
-          {notice}
+        <div
+          className={"toast" + (notice.kind === "error" ? " error" : "")}
+          role={notice.kind === "error" ? "alert" : "status"}
+          aria-live={notice.kind === "error" ? "assertive" : "polite"}
+        >
+          {notice.kind === "error" ? <CircleAlert /> : <CheckCircle2 />}
+          <span>{notice.text}</span>
+          {notice.kind === "error" && (
+            <button
+              type="button"
+              className="toast-close"
+              aria-label="关闭错误提示"
+              title="关闭提示"
+              onClick={() => setNotice(null)}
+            >
+              <X />
+            </button>
+          )}
         </div>
       )}
       {drag && (
@@ -899,7 +1107,7 @@ function App() {
           close={close}
           store={(name) => {
             if (!safe) {
-              fail("当前配置库无法写入。可在配置库中单独导出 JSON。");
+              fail("当前配置库无法写入。可在配置库中单独导出 JSON。", "config");
               return;
             }
             const current = currentSettings.current;
@@ -920,20 +1128,107 @@ function App() {
           folder={() => folder(exported.count === undefined)}
         />
       )}
-      {panel === "error" && (
-        <Modal title="操作未完成" close={close}>
-          <p className="line error" role="alert">
+      {panel === "error" && errorInfo && (
+        <Modal
+          title={
+            errorInfo.source === "import"
+              ? "导入未完成"
+              : errorInfo.source === "export"
+                ? "导出未完成"
+                : "操作未完成"
+          }
+          close={close}
+          styleName="small"
+        >
+          <p className="error-summary" role="alert">
             <CircleAlert />
-            {error}
+            <span>{errorSummary(errorInfo.source)}</span>
           </p>
+          <details className="error-details">
+            <summary>技术细节</summary>
+            <p>{errorInfo.detail}</p>
+          </details>
+          <div className="actions error-actions">
+            <button type="button" className="btn" onClick={close}>
+              关闭
+            </button>
+            {errorInfo.source === "import" && (
+              <>
+                {lastImportPath.current && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    autoFocus
+                    data-autofocus="true"
+                    onClick={() => {
+                      const p = lastImportPath.current;
+                      close();
+                      void open(p);
+                    }}
+                  >
+                    重试导入
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={
+                    "btn" + (!lastImportPath.current ? " primary" : "")
+                  }
+                  autoFocus={!lastImportPath.current}
+                  data-autofocus={!lastImportPath.current ? "true" : undefined}
+                  onClick={() => {
+                    close();
+                    void open(null);
+                  }}
+                >
+                  重新选择文件
+                </button>
+              </>
+            )}
+            {errorInfo.source === "export" && (
+              <button
+                type="button"
+                className="btn primary"
+                autoFocus
+                data-autofocus="true"
+                onClick={() => {
+                  close();
+                  void render();
+                }}
+              >
+                重试导出
+              </button>
+            )}
+          </div>
+        </Modal>
+      )}
+      {confirmReq && (
+        <Modal
+          title={
+            confirmReq.kind === "import"
+              ? "覆盖当前草稿确认"
+              : "配置保存失败确认"
+          }
+          close={() => settleConfirm(false)}
+          styleName="small"
+        >
+          <p className="confirm-message">{confirmReq.message}</p>
           <div className="actions">
             <button
-              className="btn primary"
+              type="button"
+              className="btn"
               autoFocus
               data-autofocus="true"
-              onClick={close}
+              onClick={() => settleConfirm(false)}
             >
-              知道了
+              继续编辑
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => settleConfirm(true)}
+            >
+              {confirmReq.kind === "import" ? "放弃并导入" : "放弃保存并退出"}
             </button>
           </div>
         </Modal>

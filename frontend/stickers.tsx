@@ -1,4 +1,4 @@
-import { useState, useEffect, useDeferredValue, useMemo } from "react";
+import { useState, useEffect, useDeferredValue, useMemo, useRef } from "react";
 import {
   Sticker as StickerIcon,
   Pencil,
@@ -87,6 +87,10 @@ function StickerPicker({
     current ?? { slot, id: 0, rotation: 0, wear: 0 },
   );
   const q = useDeferredValue(query);
+  const galleryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    galleryRef.current?.scrollTo(0, 0);
+  }, [q]);
   const index = useMemo(() => stickerIndex(rows), [rows]);
   const options = useMemo(() => {
     const terms = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -108,9 +112,9 @@ function StickerPicker({
         }}
       />
       <div
-        key={q}
         className={"sticker-gallery scroll" + (noIcons ? " names" : "")}
         aria-busy={!rows.length && !failed}
+        ref={galleryRef}
       >
         {options.slice(0, visible).map(([id, cn, en]) => (
           <button
@@ -256,57 +260,65 @@ export function Stickers({
           清空
         </button>
       </div>
-      <div className={list.length ? "slots" : "slots vacant"}>
+      <div className="slots">
         {[0, 1, 2, 3, 4].map((i) => {
-          const x = list.find((s) => s.slot === i),
-            name = x ? byId.get(x.id)?.[1] : undefined;
+          const x = list.find((s) => s.slot === i);
+          if (!x) return null;
+          const name = byId.get(x.id)?.[1];
           return (
-            <div className="slot" key={i}>
+            <div className="slot filled" key={i}>
               <button
                 className="slot-main"
-                aria-label={(x ? "编辑" : "添加") + "印花 " + (i + 1)}
+                aria-label={"编辑印花 " + (i + 1)}
                 title={name ?? "选择印花"}
                 onClick={() => edit(i)}
               >
-                {x ? (
-                  <>
-                    <span className="sticker">
-                      {noIcons ? i + 1 : <Picture asset={"s" + x.id} />}
-                    </span>
-                    <span className="slot-name">
-                      <strong>{name ? concise(name) : "#" + x.id}</strong>
-                      <small>
-                        磨损 {x.wear.toFixed(3)}
-                        {x.rotation !== 0 ? " · " + x.rotation + "°" : ""}
-                      </small>
-                    </span>
-                    <Pencil />
-                  </>
-                ) : (
-                  <>
-                    <span className="add">
-                      <Plus />
-                    </span>
-                    {list.length ? "添加印花 " + (i + 1) : i + 1}
-                  </>
-                )}
+                <span className="sticker">
+                  {noIcons ? i + 1 : <Picture asset={"s" + x.id} />}
+                </span>
+                <span className="slot-name">
+                  <strong>{name ? concise(name) : "#" + x.id}</strong>
+                  <small>
+                    磨损 {x.wear.toFixed(3)}
+                    {x.rotation !== 0 ? " · " + x.rotation + "°" : ""}
+                  </small>
+                </span>
+                <Pencil />
               </button>
-              {x && (
-                <button
-                  aria-label={"移除印花 " + (i + 1)}
-                  className="icon"
-                  onClick={() => update(remove(i))}
-                >
-                  <X />
-                </button>
-              )}
+              <button
+                aria-label={"移除印花 " + (i + 1)}
+                className="icon"
+                onClick={() => update(remove(i))}
+              >
+                <X />
+              </button>
             </div>
           );
         })}
-        {items?.length === 0 && original.length > 0 && (
-          <p className="hint">导出时将移除本枪全部印花。</p>
+        {[0, 1, 2, 3, 4].some((i) => !list.some((s) => s.slot === i)) && (
+          <div className="empty-slots" role="group" aria-label="空印花槽位">
+            {[0, 1, 2, 3, 4]
+              .filter((i) => !list.some((s) => s.slot === i))
+              .map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className="empty-slot"
+                  style={{ gridColumn: i + 1 }}
+                  aria-label={"添加印花 " + (i + 1)}
+                  title={"添加印花 " + (i + 1)}
+                  onClick={() => edit(i)}
+                >
+                  <Plus aria-hidden="true" />
+                  <span>{i + 1}</span>
+                </button>
+              ))}
+          </div>
         )}
       </div>
+      {items?.length === 0 && original.length > 0 && (
+        <p className="hint sticker-empty-hint">导出时将移除本枪全部印花。</p>
+      )}
       {slot !== null && (
         <StickerPicker
           noIcons={noIcons}

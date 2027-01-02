@@ -1,3 +1,4 @@
+import { memo, useDeferredValue, useState } from "react";
 import { Copy, Dices, RotateCcw, SlidersHorizontal } from "lucide-react";
 import {
   type Side,
@@ -21,9 +22,36 @@ import {
   wearLabels,
   wearClass,
   clamp,
+  matches,
 } from "./model";
-import { Numeric } from "./common";
+import { Numeric, SearchBox } from "./common";
 import { Stickers } from "./stickers";
+
+const wearGradeColors = [
+  "var(--green)",
+  "var(--lime)",
+  "var(--yellow)",
+  "var(--orange)",
+  "var(--danger)",
+];
+// Map absolute 0–1 wear thresholds into the skin's [min, max] slider range so
+// narrow ranges never get painted with an unreachable grade's color.
+function wearBarBackground(min: number, max: number) {
+  const span = Math.max(max - min, 0.000001);
+  const at = (value: number) =>
+    Math.round(((Math.min(max, Math.max(min, value)) - min) / span) * 10000) /
+    100;
+  const stops = [`${wearGradeColors[0]} 0%`];
+  for (let i = 1; i <= 4; i++) {
+    const point = at(levels[i]);
+    stops.push(
+      `${wearGradeColors[i - 1]} ${point}%`,
+      `${wearGradeColors[i]} ${point}%`,
+    );
+  }
+  stops.push(`${wearGradeColors[4]} 100%`);
+  return `linear-gradient(90deg, ${stops.join(", ")})`;
+}
 
 type SidebarProps = {
   team: Team;
@@ -33,7 +61,7 @@ type SidebarProps = {
   id: number;
   select: (id: number) => void;
 };
-export function Sidebar({
+function SidebarView({
   team,
   side,
   player,
@@ -41,8 +69,27 @@ export function Sidebar({
   id,
   select,
 }: SidebarProps) {
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   if (!player) return null;
   const menus = { 2: loadoutSlots(player, 2), 3: loadoutSlots(player, 3) };
+  const rows = menus[side].map((slot) => {
+    const p = equipped(team, slot);
+    const current = original(player, side, slot);
+    const finish = p.keep ? current?.finish : skin(p);
+    const name =
+      p.keep && current ? current.name : (finish?.group ?? guns[p.id].name);
+    const label = p.keep ? current?.label : finish?.cn;
+    return { slot, p, current, name, label };
+  });
+  const filtered = deferredQuery.trim()
+    ? rows.filter((r) =>
+        matches(
+          [r.name, r.label ?? "", guns[r.p.id].name].join(" "),
+          deferredQuery,
+        ),
+      )
+    : rows;
   return (
     <aside className="sidebar" aria-label="玩家装备">
       <div className="side-tools">
@@ -65,18 +112,22 @@ export function Sidebar({
             </button>
           ))}
         </div>
+        <SearchBox hint="搜索装备或涂装" value={query} change={setQuery} />
+        {deferredQuery.trim() && (
+          <div className="side-match-count" role="status">
+            匹配 {filtered.length} / {rows.length} 件
+          </div>
+        )}
       </div>
       <div className="gear-list scroll">
-        {menus[side].map((slot) => {
-          const p = equipped(team, slot);
-          const current = original(player, side, slot);
-          const finish = p.keep ? current?.finish : skin(p);
-          const name =
-            p.keep && current
-              ? current.name
-              : (finish?.group ?? guns[p.id].name);
-          const label = p.keep ? current?.label : finish?.cn;
+        {filtered.map(({ slot, p, current, name, label }) => {
           const hint = current ? "本场自有" : "本场未持有，仅保存到配置";
+          const stateText = [
+            !p.keep && "已修改",
+            !current && "仅配置（本场未持有）",
+          ]
+            .filter(Boolean)
+            .join("，");
           return (
             <button
               key={slot}
@@ -96,16 +147,58 @@ export function Sidebar({
               {label ? (
                 <small className="finish">{label}</small>
               ) : (
-                <small aria-label="本场未持有">—</small>
+                <small aria-hidden="true">—</small>
               )}
-              {!p.keep && <i className="edited" aria-label="已修改" />}
+              {!p.keep && <i className="edited" aria-hidden="true" />}
+              {stateText && (
+                <span className="weapon-badges" aria-hidden="true">
+                  {!p.keep && <span className="wbadge changed">已改</span>}
+                  {!current && <span className="wbadge config">仅配置</span>}
+                </span>
+              )}
+              {stateText && <span className="sr-only">{stateText}</span>}
             </button>
           );
         })}
+        {!filtered.length && (
+          <div className="empty gear-empty" role="status">
+            <p>没有匹配的装备</p>
+            <button type="button" className="text" onClick={() => setQuery("")}>
+              清除筛选
+            </button>
+          </div>
+        )}
       </div>
     </aside>
   );
 }
+// Wear/seed/sticker edits create a new `team` object on every slider tick, but
+// sidebar rows only display gun id, kit and keep flag. Ignoring the other fields
+// keeps Sidebar from re-rendering while dragging the wear slider.
+function sameSidebarProps(prev: SidebarProps, next: SidebarProps) {
+  if (
+    prev.side !== next.side ||
+    prev.player !== next.player ||
+    prev.id !== next.id ||
+    prev.select !== next.select ||
+    prev.selectSide !== next.selectSide ||
+    prev.team.knife !== next.team.knife
+  )
+    return false;
+  const keys = new Set([
+    ...Object.keys(prev.team.picks),
+    ...Object.keys(next.team.picks),
+  ]);
+  for (const k of keys) {
+    const a = prev.team.picks[Number(k)];
+    const b = next.team.picks[Number(k)];
+    if (a === b) continue;
+    if (!a || !b || a.id !== b.id || a.kit !== b.kit || a.keep !== b.keep)
+      return false;
+  }
+  return true;
+}
+export const Sidebar = memo(SidebarView, sameSidebarProps);
 type InspectorProps = {
   noIcons: boolean;
   item: Choice;
@@ -134,15 +227,8 @@ export function Inspector({
     update({ ...item, keep: false, ...patch });
   const grade = wearClass(item.wear);
   const knife = isKnife(item.id);
-  const colors = [
-    "var(--green)",
-    "var(--lime)",
-    "var(--yellow)",
-    "var(--orange)",
-    "var(--danger)",
-  ];
   return (
-    <aside className="inspector">
+    <aside className="inspector" aria-label="外观设置">
       <div className="scroll settings">
         <div className="section-title">
           <h2>
@@ -222,8 +308,8 @@ export function Inspector({
                 id="quality"
                 aria-label="磨损等级"
                 className="push"
+                data-grade={grade}
                 value={grade}
-                style={{ color: colors[grade] }}
                 onChange={(e) => {
                   const i = Number(e.target.value);
                   change({
@@ -260,11 +346,16 @@ export function Inspector({
               min={s.min}
               max={s.max}
               step={0.000001}
+              style={{ background: wearBarBackground(s.min, s.max) }}
               title={"可用磨损 " + s.min + " – " + s.max}
               aria-label="磨损滑杆"
               value={item.wear}
               onChange={(e) => change({ wear: Number(e.target.value) })}
             />
+            <div className="wear-scale" aria-hidden="true">
+              <span>{s.min}</span>
+              <span>{s.max}</span>
+            </div>
             <div className="line seed">
               <label>模板</label>
               <Numeric

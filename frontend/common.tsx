@@ -1,33 +1,67 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ImageOff, Search, X } from "lucide-react";
 import { parseNumericInput } from "./numeric";
+
+// Session-level cache of known-failed icon assets so switching weapons/cards
+// back and forth never re-requests them. Cleared only by manual icon retry.
+const failedPictureAssets = new Set<string>();
+
+export function isPictureAssetFailed(asset: string) {
+  return failedPictureAssets.has(asset);
+}
+
+export function clearFailedPictureCache() {
+  failedPictureAssets.clear();
+}
 
 export function Picture({
   asset,
   label = "",
   lazy = false,
+  variant = "default",
+  onFail,
 }: {
   asset: string;
   label?: string;
   lazy?: boolean;
+  variant?: "default" | "compact" | "text";
+  onFail?: () => void;
 }) {
   const [failed, setFailed] = useState("");
-  if (!window.__TAURI_INTERNALS__ || failed === asset)
+  useEffect(() => {
+    setFailed("");
+  }, [asset]);
+  if (variant === "text")
+    return <span className="fallback fallback-text">{label}</span>;
+  if (
+    !asset ||
+    !window.__TAURI_INTERNALS__ ||
+    failed === asset ||
+    failedPictureAssets.has(asset)
+  )
     return (
-      <span className="fallback" title="本地游戏中未找到预览图">
-        <ImageOff />
-        {label}
+      <span
+        className={"fallback" + (variant === "compact" ? " compact" : "")}
+        title="本地游戏中未找到预览图"
+      >
+        <ImageOff aria-hidden="true" />
+        {label && <span>{label}</span>}
       </span>
     );
   return (
     <img
       loading={lazy ? "lazy" : "eager"}
+      decoding="async"
       draggable={false}
       alt=""
       src={convertFileSrc(asset, "gear")}
-      onError={() => setFailed(asset)}
+      onError={() => {
+        failedPictureAssets.add(asset);
+        setFailed(asset);
+        onFail?.();
+      }}
     />
   );
 }
@@ -109,7 +143,7 @@ export function Modal({
       if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
-  return (
+  const dialog = (
     <dialog
       aria-labelledby={titleId}
       ref={ref}
@@ -140,6 +174,12 @@ export function Modal({
         {children}
       </section>
     </dialog>
+  );
+  // Render into .workspace (outside .details / panels that can be display:none
+  // on narrow layouts) while staying under [data-theme] for CSS variables.
+  return createPortal(
+    dialog,
+    document.querySelector(".workspace") ?? document.body,
   );
 }
 export function Numeric({

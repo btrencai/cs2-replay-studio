@@ -13,7 +13,7 @@ export type CloseEngine = {
   /** Flush the debounce timer and wait for every queued/running write. */
   flush(): Promise<{ ok: boolean; error: string }>;
   /** Ask the user whether to give up saving and exit anyway. */
-  confirmDiscard: (message: string) => boolean;
+  confirmDiscard: (message: string) => boolean | Promise<boolean>;
   /** Message shown after a failed write, before asking whether to discard. */
   failedMessage: (error: string) => string;
   /** How long a close may wait for a stuck save before answering "wait" (ms). */
@@ -59,7 +59,7 @@ export function createCloseGuard(engine: CloseEngine) {
       if ("action" in outcome) return outcome;
       if (!outcome.ok) {
         const message = engine.failedMessage(outcome.error);
-        if (engine.confirmDiscard(message)) return { action: "proceed" };
+        if (await engine.confirmDiscard(message)) return { action: "proceed" };
         return { action: "stay", message };
       }
       return { action: "proceed" };
