@@ -1,5 +1,6 @@
 use super::*;
 use std::{
+    fs,
     io::Write,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -381,4 +382,46 @@ fn sticker_catalog_command_returns_valid_embedded_catalog() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
     assert!(rows.len() > 10_000, "unexpected sticker catalog length");
     assert_eq!(rows[0].as_array().map(|r| r.len()), Some(4));
+}
+
+/// Reading settings/plans uses a bounded reader that stops at the exact byte
+/// limit, so oversized JSON is rejected before it can be parsed.
+#[test]
+fn bounded_json_reads_enforce_exact_limits() {
+    let dir = std::env::temp_dir().join(format!(
+        "replay-studio-limits-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("data.json");
+    // 2 MiB plan limit: exact size passes, one byte over fails.
+    let exact = 2 << 20;
+    fs::write(&file, vec![b' '; exact]).unwrap();
+    let raw = files::read_limited(&file, 2 << 20, "单个方案不能超过 2 MiB。").unwrap();
+    assert_eq!(raw.len(), exact);
+    fs::write(&file, vec![b' '; exact + 1]).unwrap();
+    let err = files::read_limited(&file, 2 << 20, "单个方案不能超过 2 MiB。").unwrap_err();
+    assert!(err.contains("2 MiB"), "{err}");
+    // 16 MiB settings limit: exact size is readable, one byte over is rejected
+    // with the profile-specific message.
+    let big = (16 << 20) + 1;
+    fs::write(&file, vec![b' '; big]).unwrap();
+    let err = files::read_limited(&file, 16 << 20, "配置库异常，请检查 profiles/studio.json")
+        .unwrap_err();
+    assert!(err.contains("profiles/studio.json"), "{err}");
+    fs::write(&file, vec![b' '; 16 << 20]).unwrap();
+    assert_eq!(
+        files::read_limited(&file, 16 << 20, "配置库异常，请检查 profiles/studio.json")
+            .unwrap()
+            .len(),
+        16 << 20
+    );
+    // Missing files keep reporting the OS error rather than a size message.
+    let missing = dir.join("missing.json");
+    assert!(files::read_limited(&missing, 2 << 20, "单个方案不能超过 2 MiB。").is_err());
+    fs::remove_dir_all(&dir).unwrap();
 }
